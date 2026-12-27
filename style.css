@@ -1,0 +1,33 @@
+
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  background: #171514;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+#c {
+  width: 960px;
+  height: 540px;
+  max-width: 96vw;
+  max-height: 96vh;
+  aspect-ratio: 16 / 9;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border: 2px solid #3a332e;
+  background: #241e22;
+}
+
+
+
+
+
