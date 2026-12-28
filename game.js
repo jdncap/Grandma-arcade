@@ -2245,3 +2245,413 @@ initChunks = s => {
 initChunks(sd)
 
 
+const rels = []
+const relSeen = new Set()
+const colRel = new Set()
+const relLog = []
+const pops = []
+const dTr = []
+
+let bestX = 48
+let distPts = 0
+let relPts = 0
+let combo = 0
+let cmbT = 0
+let dashT = 0
+let dashCd = 0
+let dashDir = 1
+let dashTick = 0
+
+const rw8 = Array.from({ length: RW_N }, () => ({
+  bx: 48, dp: 0, rp: 0, cmb: 0, ct: 0, cd: 0, dt: 0, dd: 1, rl: 0
+}))
+
+const gShd = [
+  '..y..',
+  '.ywy.',
+  'ywgwy',
+  '.ygy.',
+  '..g..'
+]
+
+const gIdl = [
+  '..oo..',
+  '.oyyo.',
+  'oywyyo',
+  'oyyyyo',
+  '.oooo.',
+  '..oo..'
+]
+
+const rPal = {
+  y: '#e8c468',
+  w: '#fff2c2',
+  g: '#b88735',
+  o: '#d97a36'
+}
+
+const mDig = {
+  '0': ['xxx', 'x.x', 'x.x', 'x.x', 'xxx'],
+  '1': ['.x.', 'xx.', '.x.', '.x.', 'xxx'],
+  '2': ['xxx', '..x', 'xxx', 'x..', 'xxx'],
+  '3': ['xxx', '..x', 'xxx', '..x', 'xxx'],
+  '4': ['x.x', 'x.x', 'xxx', '..x', '..x'],
+  '5': ['xxx', 'x..', 'xxx', '..x', 'xxx'],
+  '6': ['xxx', 'x..', 'xxx', 'x.x', 'xxx'],
+  '7': ['xxx', '..x', '..x', '.x.', '.x.'],
+  '8': ['xxx', 'x.x', 'xxx', 'x.x', 'xxx'],
+  '9': ['xxx', 'x.x', 'xxx', '..x', 'xxx'],
+  '+': ['...', '.x.', 'xxx', '.x.', '...'],
+  'x': ['...', 'x.x', '.x.', 'x.x', '...'],
+  'm': ['...', '...', 'x.x', 'xxx', 'x.x']
+}
+
+function drawMini(str, x, y, col, shd) {
+  let cx = x
+  for (let i = 0; i < str.length; i++) {
+    let gl = mDig[str[i]]
+    if (!gl) {
+      cx += 3
+      continue
+    }
+    if (shd) {
+      ctx.fillStyle = shd
+      for (let r = 0; r < 5; r++) {
+        for (let c = 0; c < 3; c++) {
+          if (gl[r][c] === 'x') ctx.fillRect(cx + c + 1, y + r + 1, 1, 1)
+        }
+      }
+    }
+    ctx.fillStyle = col
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 3; c++) {
+        if (gl[r][c] === 'x') ctx.fillRect(cx + c, y + r, 1, 1)
+      }
+    }
+    cx += 4
+  }
+}
+
+function addPop(x, y, txt, col) {
+  if (pops.length > 24) pops.shift()
+  pops.push({ x, y, txt, col, lf: 0.72, max: 0.72 })
+}
+
+function spawnChunkRel(cx) {
+  let r = rng(hInt(Math.imul(cx, 2246822519) ^ 37))
+  let cnt = r() < 0.42 ? 2 : 1
+  for (let k = 0; k < cnt; k++) {
+    let lx = k === 0 ? 5 + ((r() * 11) | 0) : 17 + ((r() * 11) | 0)
+    let wx = cx * CHUNK + lx
+    let sy = topY(wx)
+    let big = r() < 0.24
+    let gy = sy > WY ? WY - (big ? 9 : 5) : sy - (big ? 11 : 6)
+    while (gy < sy - 3 && solid(wCell(wx, gy))) gy++
+    if (solid(wCell(wx, gy))) continue
+    let id = cx * 8 + k
+    rels.push({
+      id,
+      cx,
+      x: wx * CELL,
+      y: gy * CELL,
+      big,
+      val: big ? 150 : 50,
+      ph: r() * 6.28,
+      got: colRel.has(id)
+    })
+  }
+}
+
+function syncRel() {
+  for (let cx = origin; cx < origin + SLOTS; cx++) {
+    if (cx < 1 || relSeen.has(cx)) continue
+    relSeen.add(cx)
+    spawnChunkRel(cx)
+  }
+  if (rels.length > 90) {
+    for (let i = rels.length - 1; i >= 0; i--) {
+      if (Math.abs(rels[i].cx - origin) > 22) {
+        relSeen.delete(rels[i].cx)
+        rels.splice(i, 1)
+      }
+    }
+  }
+}
+
+function carveDash() {
+  let x0 = Math.floor((p.x + (dashDir > 0 ? 2 : -6)) / CELL)
+  let x1 = Math.floor((p.x + p.w + (dashDir > 0 ? 6 : -2)) / CELL)
+  let y0 = Math.floor((p.y - 2) / CELL)
+  let y1 = Math.floor((p.y + p.h) / CELL)
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      let m = wCell(wx, wy)
+      let gx = wx - origin * CHUNK
+      if (loose(m) || m === MOSS || m === FIRE) {
+        setC(gx, wy, EMPTY)
+        if (Math.random() < 0.55) {
+          addPt(
+            wx * CELL + 1,
+            wy * CELL + 1,
+            dashDir * (45 + Math.random() * 55),
+            -(25 + Math.random() * 45),
+            mCol(m),
+            0.25 + Math.random() * 0.2,
+            240,
+            Math.random() < 0.4 ? 2 : 1
+          )
+        }
+        if (loose(m)) {
+          let tx = gx + dashDir * (2 + ((Math.random() * 3) | 0))
+          let ty = wy - (3 + ((Math.random() * 4) | 0))
+          if (inB(tx, ty) && grid[ty * GW + tx] === EMPTY) setC(tx, ty, m)
+        }
+      } else if (m === WATER && Math.random() < 0.2) {
+        addPt(wx * CELL + 1, wy * CELL + 1, dashDir * 38, -32 - Math.random() * 20, mCol(WATER), 0.24, 220, 1)
+      }
+    }
+  }
+}
+
+function startDash() {
+  if (p.dead || rwOn || dashCd > 0 || p.hurtT > 0) return
+  let mv = 0
+  if (keys.ArrowLeft || keys.KeyA) mv -= 1
+  if (keys.ArrowRight || keys.KeyD) mv += 1
+  dashDir = mv !== 0 ? mv : p.facing
+  p.facing = dashDir
+  dashT = 0.16
+  dashCd = 0.85
+  dashTick = 0
+  shk = Math.max(shk, 2.2)
+  puff(p.x + p.w * 0.5, p.y + p.h * 0.6, 8, '#d69e54', 52, 18, 160)
+}
+
+function resetScore() {
+  rels.length = 0
+  relSeen.clear()
+  colRel.clear()
+  relLog.length = 0
+  pops.length = 0
+  dTr.length = 0
+  bestX = 48
+  distPts = 0
+  relPts = 0
+  combo = 0
+  cmbT = 0
+  dashT = 0
+  dashCd = 0
+  dashDir = 1
+}
+
+hooks.keyDown.push(e => {
+  if ((e.code === 'KeyE' || e.code === 'KeyX') && !e.repeat) startDash()
+})
+
+const _flr7 = floorOverride
+floorOverride = dt => {
+  if (dashT > 0) {
+    p.vx = dashDir * 195
+    p.vy = Math.min(p.vy, 14)
+    p.x = prevX + p.vx * dt
+    p.y = prevY + p.vy * dt
+    carveDash()
+  }
+  _flr7(dt)
+}
+
+hooks.update.push(dt => {
+  if (rwOn) return
+  syncRel()
+
+  if (dashCd > 0) dashCd = Math.max(0, dashCd - dt)
+  if (dashT > 0) {
+    dashT = Math.max(0, dashT - dt)
+    dashTick++
+    if (dashTick % 2 === 0) {
+      dTr.unshift({ x: p.x, y: p.y, fac: p.facing, fr: curFrame(), lf: 0.16 })
+      if (dTr.length > 4) dTr.pop()
+    }
+  }
+  for (let i = dTr.length - 1; i >= 0; i--) {
+    dTr[i].lf -= dt
+    if (dTr[i].lf <= 0) dTr.splice(i, 1)
+  }
+
+  if (cmbT > 0) {
+    cmbT -= dt
+    if (cmbT <= 0) {
+      cmbT = 0
+      combo = 0
+    }
+  }
+
+  if (!p.dead) {
+    if (p.x > bestX) {
+      bestX = p.x
+      distPts = Math.floor((bestX - 48) / 8)
+    }
+
+    let pcx = p.x + p.w * 0.5
+    let pcy = p.y + p.h * 0.5
+    for (let i = 0; i < rels.length; i++) {
+      let r = rels[i]
+      if (r.got) continue
+      r.ph += dt * 4
+      let ry = r.y + Math.sin(r.ph) * 2
+      if (Math.abs(pcx - (r.x + 3)) < 8 && Math.abs(pcy - (ry + 3)) < 9) {
+        r.got = true
+        colRel.add(r.id)
+        relLog.push(r.id)
+        combo = Math.min(8, combo + 1)
+        cmbT = 4.5
+        let gain = r.val * combo
+        relPts += gain
+        puff(r.x + 3, ry + 3, r.big ? 12 : 7, r.big ? '#fff2c2' : '#e8c468', 55, 28, 120)
+        addPop(r.x + 2, ry - 4, '+' + gain, r.big ? '#fff2c2' : '#e8c468')
+        if (combo > 1) addPop(r.x + 2, ry - 11, 'x' + combo, '#d97a36')
+      } else if (Math.random() < 0.012 && Math.abs(r.x - camX - W * 0.5) < W * 0.6) {
+        addPt(r.x + 2 + Math.random() * 2, ry + Math.random() * 3, (Math.random() - 0.5) * 8, -10 - Math.random() * 10, '#fff2c2', 0.3, -10, 1)
+      }
+    }
+  }
+
+  for (let i = pops.length - 1; i >= 0; i--) {
+    let q = pops[i]
+    q.lf -= dt
+    q.y -= 16 * dt
+    if (q.lf <= 0) pops.splice(i, 1)
+  }
+})
+
+hooks.drawWorld.push(cx => {
+  for (let i = 0; i < dTr.length; i++) {
+    let tr = dTr[i]
+    let px = Math.round(tr.x) - cx
+    let py = Math.round(tr.y)
+    let flp = tr.fac < 0
+    ctx.globalAlpha = Math.max(0, tr.lf * 2.4)
+    ctx.fillStyle = '#e8c468'
+    for (let y = 0; y < tr.fr.length; y++) {
+      let row = tr.fr[y]
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === '.') continue
+        ctx.fillRect(px + (flp ? 7 - x : x), py + y, 1, 1)
+      }
+    }
+  }
+  ctx.globalAlpha = 1
+
+  for (let i = 0; i < rels.length; i++) {
+    let r = rels[i]
+    if (r.got) continue
+    let sx = Math.round(r.x) - cx
+    if (sx < -10 || sx > W + 10) continue
+    let sy = Math.round(r.y + Math.sin(r.ph) * 2)
+    let sprR = r.big ? gIdl : gShd
+    for (let y = 0; y < sprR.length; y++) {
+      let row = sprR[y]
+      for (let x = 0; x < row.length; x++) {
+        let ch = row[x]
+        if (ch === '.') continue
+        ctx.fillStyle = rPal[ch]
+        ctx.fillRect(sx + x, sy + y, 1, 1)
+      }
+    }
+  }
+})
+
+hooks.drawHud.push(cx => {
+  for (let i = 0; i < pops.length; i++) {
+    let q = pops[i]
+    let sx = Math.round(q.x) - cx
+    let sy = Math.round(q.y)
+    ctx.globalAlpha = Math.max(0, Math.min(1, q.lf / q.max))
+    drawMini(q.txt, sx, sy, q.col, '#1b1619')
+  }
+  ctx.globalAlpha = 1
+
+  let tot = String(distPts + relPts)
+  let tw = tot.length * 4 - 1
+  let tx = (W >> 1) - (tw >> 1)
+  drawMini(tot, tx, 6, '#e8dcc8', '#1b1619')
+
+  let dst = Math.floor((bestX - 48) / 16) + 'm'
+  let dw = dst.length * 4 - 1
+  drawMini(dst, (W >> 1) - (dw >> 1), 13, '#9e9286', '#1b1619')
+
+  if (combo > 1 && cmbT > 0) {
+    let ct = 'x' + combo
+    drawMini(ct, tx + tw + 6, 6, '#e8c468', '#1b1619')
+    let bw = 18
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(tx + tw + 5, 13, bw + 2, 3)
+    ctx.fillStyle = '#d97a36'
+    ctx.fillRect(tx + tw + 6, 14, Math.round(bw * (cmbT / 4.5)), 1)
+  }
+
+  let dx = 58
+  let dy = 16
+  let dw2 = 20
+  let ready = dashCd <= 0
+  ctx.fillStyle = '#1b1619'
+  ctx.fillRect(dx - 1, dy - 1, dw2 + 2, 5)
+  ctx.fillStyle = '#2d2629'
+  ctx.fillRect(dx, dy, dw2, 3)
+  ctx.fillStyle = ready ? '#e8c468' : '#7a6340'
+  ctx.fillRect(dx, dy, Math.round(dw2 * (1 - dashCd / 0.85)), 3)
+})
+
+const _push6 = pushRw
+pushRw = () => {
+  let f = rw8[rwHead]
+  f.bx = bestX
+  f.dp = distPts
+  f.rp = relPts
+  f.cmb = combo
+  f.ct = cmbT
+  f.cd = dashCd
+  f.dt = dashT
+  f.dd = dashDir
+  f.rl = relLog.length
+  _push6()
+}
+
+const _pop6 = popRw
+popRw = () => {
+  if (rwLen <= 0) return
+  _pop6()
+  let f = rw8[rwHead]
+  bestX = f.bx
+  distPts = f.dp
+  relPts = f.rp
+  combo = f.cmb
+  cmbT = f.ct
+  dashCd = f.cd
+  dashT = f.dt
+  dashDir = f.dd
+  dTr.length = 0
+  while (relLog.length > f.rl) {
+    let id = relLog.pop()
+    colRel.delete(id)
+    for (let i = 0; i < rels.length; i++) {
+      if (rels[i].id === id) {
+        rels[i].got = false
+        break
+      }
+    }
+  }
+}
+
+const _init7 = initChunks
+initChunks = s => {
+  resetScore()
+  _init7(s)
+  syncRel()
+}
+
+initChunks(sd)
+
+
+
+
