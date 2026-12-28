@@ -256,8 +256,7 @@ function sw(a, b) {
 
 function okSand(x, y) {
   if (!inB(x, y)) return 0
-  l
-et m = grid[y * GW + x]
+  let m = grid[y * GW + x]
   return m === EMPTY || m === WATER || m === FIRE || m === SMOKE || m === STEAM
 }
 
@@ -465,3 +464,458 @@ hooks.drawHud.push(cx => {
   let my = Math.floor(ms.sy / CELL) * CELL
   ctx.strokeRect(mx - ms.rad * CELL + 0.5, my - ms.rad * CELL + 0.5, (ms.rad * 2 + 1) * CELL, (ms.rad * 2 + 1) * CELL)
 })
+
+let sd = (Math.random() * 999999) | 0
+const mem = new Map()
+const WY = 66
+
+let prevX = p.x
+let prevY = p.y
+let coyote = 0
+let jBuf = 0
+let jWas = false
+
+function hInt(n) {
+  let h = (n ^ sd) | 0
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
+  return (h ^ (h >>> 16)) >>> 0
+}
+
+function h01(n, s) {
+  return hInt(Math.imul(n, 374761393) ^ Math.imul(s, 668265263)) / 4294967296
+}
+
+function rng(s) {
+  let a = s >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function n1(x, sc, s) {
+  let v = x / sc
+  let i = Math.floor(v)
+  let f = v - i
+  let u = f * f * (3 - 2 * f)
+  return h01(i, s) * (1 - u) + h01(i + 1, s) * u
+}
+
+function topY(wx) {
+  let y = 61 + (n1(wx, 44, 1) - 0.5) * 26 + (n1(wx, 15, 2) - 0.5) * 10 + (n1(wx, 5, 3) - 0.5) * 3
+  if (wx < 26) {
+    let t = Math.max(0, Math.min(1, (wx - 8) / 18))
+    y = 63 * (1 - t) + y * t
+  }
+  return Math.max(32, Math.min(76, Math.round(y)))
+}
+
+function putDet(x, y, m, r, lf) {
+  if (!inB(x, y)) return
+  let i = y * GW + x
+  grid[i] = m
+  tint[i] = m === WOOD ? (y + ((r() * 2) | 0)) & 3 : (r() * 4) | 0
+  life[i] = lf !== undefined ? lf : (m === FIRE ? 45 + ((r() * 45) | 0) : 0)
+}
+
+function saveC(slot, cx) {
+  let g = new Uint8Array(CHUNK * GH)
+  let t = new Uint8Array(CHUNK * GH)
+  let l = new Uint8Array(CHUNK * GH)
+  let sx = slot * CHUNK
+  for (let y = 0; y < GH; y++) {
+    let a = y * GW + sx
+    let b = y * CHUNK
+    g.set(grid.subarray(a, a + CHUNK), b)
+    t.set(tint.subarray(a, a + CHUNK), b)
+    l.set(life.subarray(a, a + CHUNK), b)
+  }
+  mem.set(cx, { g, t, l })
+}
+
+function genC(slot, cx) {
+  let r = rng(hInt(Math.imul(cx, 1597334677) ^ 91))
+  let sx = slot * CHUNK
+  let hs = new Int16Array(CHUNK)
+
+  for (let lx = 0; lx < CHUNK; lx++) {
+    let wx = cx * CHUNK + lx
+    let gx = sx + lx
+    let sy = topY(wx)
+    hs[lx] = sy
+    let d = 4 + Math.floor(n1(wx, 12, 4) * 7)
+
+    for (let y = 0; y < GH; y++) {
+      let i = y * GW + gx
+      grid[i] = 0
+      tint[i] = 0
+      life[i] = 0
+    }
+    if (sy > WY) {
+      for (let y = WY; y < sy; y++) putDet(gx, y, WATER, r)
+    }
+    let st = Math.min(GH, sy + d)
+    for (let y = sy; y < st; y++) putDet(gx, y, SAND, r)
+    for (let y = st; y < GH; y++) {
+      putDet(gx, y, y < GH - 4 && y > st + 3 && h01(wx * 31 + y * 17, 7) < 0.08 ? SAND : STONE, r)
+    }
+  }
+
+  if (cx < 1) return
+
+  let w0 = -1, w1 = -1
+  for (let lx = 2; lx < CHUNK - 2; lx++) {
+    if (hs[lx] > WY) {
+      if (w0 < 0) w0 = lx
+      w1 = lx
+    }
+  }
+
+  if (w0 >= 0 && w1 - w0 >= 6 && r() < 0.72) {
+    let by = WY - 2
+    let a = Math.max(1, w0 - 2)
+    let b = Math.min(CHUNK - 2, w1 + 2)
+    for (let lx = a; lx <= b; lx++) {
+      putDet(sx + lx, by, WOOD, r)
+      putDet(sx + lx, by + 1, WOOD, r)
+    }
+    for (let y = by + 2; y < hs[a]; y++) putDet(sx + a, y, WOOD, r)
+    for (let y = by + 2; y < hs[b]; y++) putDet(sx + b, y, WOOD, r)
+  } else if (r() < 0.42) {
+    let rx = 5 + ((r() * (CHUNK - 16)) | 0)
+    let rw = 8 + ((r() * 6) | 0)
+    let baseY = Math.min(hs[rx], hs[rx + rw - 1])
+    if (baseY <= WY - 2 && baseY > 38) {
+      let ty = baseY - (7 + ((r() * 4) | 0))
+      for (let y = ty; y < hs[rx] + 1; y++) {
+        putDet(sx + rx, y, WOOD, r)
+        putDet(sx + rx + 1, y, WOOD, r)
+      }
+      for (let y = ty; y < hs[rx + rw - 1] + 1; y++) {
+        putDet(sx + rx + rw - 2, y, WOOD, r)
+        putDet(sx + rx + rw - 1, y, WOOD, r)
+      }
+      for (let lx = rx; lx < rx + rw; lx++) {
+        putDet(sx + lx, ty, WOOD, r)
+        putDet(sx + lx, ty + 1, WOOD, r)
+        if (r() < 0.55) putDet(sx + lx, ty - 1, SAND, r)
+      }
+      if (r() < 0.35) {
+        let fx = sx + rx + (rw >> 1)
+        putDet(fx, ty, FIRE, r, 85)
+        putDet(fx + 1, ty, FIRE, r, 75)
+      }
+    }
+  } else if (r() < 0.3) {
+    let fx = 6 + ((r() * (CHUNK - 12)) | 0)
+    let fy = hs[fx]
+    if (fy <= WY - 2) {
+      for (let dx = -2; dx <= 2; dx++) putDet(sx + fx + dx, fy, STONE, r)
+      putDet(sx + fx - 1, fy - 1, WOOD, r)
+      putDet(sx + fx, fy - 1, WOOD, r)
+      putDet(sx + fx + 1, fy - 1, WOOD, r)
+      putDet(sx + fx, fy - 2, FIRE, r, 90)
+    }
+  }
+}
+
+function loadC(slot, cx) {
+  let d = mem.get(cx)
+  if (!d) return genC(slot, cx)
+  let sx = slot * CHUNK
+  for (let y = 0; y < GH; y++) {
+    let a = y * CHUNK
+    let b = y * GW + sx
+    grid.set(d.g.subarray(a, a + CHUNK), b)
+    tint.set(d.t.subarray(a, a + CHUNK), b)
+    life.set(d.l.subarray(a, a + CHUNK), b)
+  }
+}
+
+function pruneC() {
+  if (mem.size < 48) return
+  for (let cx of mem.keys()) {
+    if (cx < origin - 20 || cx > origin + SLOTS + 20) mem.delete(cx)
+  }
+}
+
+function shiftR() {
+  saveC(0, origin)
+  for (let y = 0; y < GH; y++) {
+    let r = y * GW
+    grid.copyWithin(r, r + CHUNK, r + GW)
+    tint.copyWithin(r, r + CHUNK, r + GW)
+    life.copyWithin(r, r + CHUNK, r + GW)
+  }
+  origin++
+  loadC(SLOTS - 1, origin + SLOTS - 1)
+  pruneC()
+}
+
+function shiftL() {
+  saveC(SLOTS - 1, origin + SLOTS - 1)
+  for (let y = 0; y < GH; y++) {
+    let r = y * GW
+    grid.copyWithin(r + CHUNK, r, r + GW - CHUNK)
+    tint.copyWithin(r + CHUNK, r, r + GW - CHUNK)
+    life.copyWithin(r + CHUNK, r, r + GW - CHUNK)
+  }
+  origin--
+  loadC(0, origin)
+  pruneC()
+}
+
+function solid(m) {
+  return m === SAND || m === STONE || m === WOOD
+}
+
+function loose(m) {
+  return m === SAND
+}
+
+function wCell(wx, wy) {
+  if (wy < 0) return 0
+  if (wy >= GH) return STONE
+  let gx = wx - origin * CHUNK
+  if (gx < 0 || gx >= GW) return STONE
+  return grid[wy * GW + gx]
+}
+
+function hit(x, y) {
+  let x0 = Math.floor(x / CELL)
+  let x1 = Math.floor((x + p.w - 0.01) / CELL)
+  let y0 = Math.floor(y / CELL)
+  let y1 = Math.floor((y + p.h - 0.01) / CELL)
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      if (solid(wCell(wx, wy))) return 1
+    }
+  }
+  return 0
+}
+
+function onlyLoose(x, y) {
+  let x0 = Math.floor(x / CELL)
+  let x1 = Math.floor((x + p.w - 0.01) / CELL)
+  let y0 = Math.floor(y / CELL)
+  let y1 = Math.floor((y + p.h - 0.01) / CELL)
+  let ok = 0
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      let m = wCell(wx, wy)
+      if (solid(m)) {
+        if (!loose(m)) return 0
+        ok = 1
+      }
+    }
+  }
+  return ok
+}
+
+function pushLoose(x, y, d) {
+  let x0 = Math.floor(x / CELL)
+  let x1 = Math.floor((x + p.w - 0.01) / CELL)
+  let y0 = Math.floor(y / CELL)
+  let y1 = Math.floor((y + p.h - 0.01) / CELL)
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      let m = wCell(wx, wy)
+      if (loose(m)) {
+        let gx = wx - origin * CHUNK
+        setC(gx, wy, 0)
+        if (window.onDig) window.onDig(wx * CELL + 1, wy * CELL + 1, d, m)
+        let tx = gx - d * (1 + ((Math.random() * 2) | 0))
+        let ty = wy - (2 + ((Math.random() * 3) | 0))
+        if (inB(tx, ty) && grid[ty * GW + tx] === 0) setC(tx, ty, m)
+      }
+    }
+  }
+}
+
+function wetCnt(x, y) {
+  let x0 = Math.floor(x / CELL)
+  let x1 = Math.floor((x + p.w - 0.01) / CELL)
+  let y0 = Math.floor(y / CELL)
+  let y1 = Math.floor((y + p.h - 0.01) / CELL)
+  let n = 0
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      if (wCell(wx, wy) === WATER) n++
+    }
+  }
+  return n
+}
+
+function stepMoveX(dx) {
+  if (dx === 0) return
+  let d = dx > 0 ? 1 : -1
+  let rem = Math.abs(dx)
+  while (rem > 0) {
+    let s = rem < 1 ? rem : 1
+    let nx = p.x + d * s
+    if (!hit(nx, p.y)) {
+      p.x = nx
+    } else {
+      let up = 0
+      for (let k = 1; k <= 4; k++) {
+        if (!hit(nx, p.y - k)) {
+          p.x = nx
+          p.y -= k
+          up = 1
+          break
+        }
+      }
+      if (!up) {
+        if (onlyLoose(nx, p.y)) {
+          pushLoose(nx, p.y, d)
+          p.x = nx
+          p.vx *= 0.84
+        } else {
+          p.vx = 0
+          break
+        }
+      }
+    }
+    rem -= s
+  }
+}
+
+function stepMoveY(dy) {
+  if (dy === 0) return
+  let d = dy > 0 ? 1 : -1
+  let rem = Math.abs(dy)
+  while (rem > 0) {
+    let s = rem < 1 ? rem : 1
+    let ny = p.y + d * s
+    if (!hit(p.x, ny)) {
+      p.y = ny
+    } else if (d < 0 && onlyLoose(p.x, ny)) {
+      pushLoose(p.x, ny, p.facing)
+      p.y = ny
+      p.vy *= 0.72
+    } else {
+      if (d > 0) p.onGround = true
+      p.vy = 0
+      break
+    }
+    rem -= s
+  }
+}
+
+function initChunks(s) {
+  sd = s
+  mem.clear()
+  origin = -1
+  camX = 0
+  for (let i = 0; i < SLOTS; i++) genC(i, origin + i)
+  p.x = 48
+  let cx = Math.floor((p.x + p.w * 0.5) / CELL)
+  let sy = 50
+  for (let y = 10; y < GH; y++) {
+    if (solid(wCell(cx, y))) {
+      sy = y
+      break
+    }
+  }
+  p.y = sy * CELL - p.h
+  prevX = p.x
+  prevY = p.y
+  p.vx = 0
+  p.vy = 0
+  p.onGround = true
+  coyote = 0
+  jBuf = 0
+}
+
+initChunks(sd)
+
+hooks.keyDown.push(e => {
+  if (e.code === 'KeyN') initChunks((Math.random() * 999999) | 0)
+})
+
+floorOverride = dt => {
+  let dx = p.x - prevX
+  let dy = p.y - prevY
+  p.x = prevX
+  p.y = prevY
+
+  let jNow = !!(keys.Space || keys.ArrowUp || keys.KeyW)
+  if (jNow && !jWas) jBuf = 0.11
+  jWas = jNow
+  jBuf = Math.max(0, jBuf - dt)
+
+  let wet = wetCnt(p.x, p.y) >= 6
+  if (wet) {
+    p.vx *= Math.pow(0.18, dt)
+    dx = p.vx * dt
+    if (jBuf > 0 && wetCnt(p.x, p.y - 4) === 0) {
+      p.vy = -155
+      jBuf = 0
+      p.onGround = false
+    } else if (jNow) {
+      p.vy = Math.max(p.vy - 680 * dt, -85)
+    } else {
+      p.vy -= 300 * dt
+    }
+    if (p.vy > 68) p.vy = 68
+    dy = p.vy * dt
+  } else {
+    if (jBuf > 0 && coyote > 0 && p.vy > -120) {
+      p.vy = -175
+      dy = p.vy * dt
+      coyote = 0
+      jBuf = 0
+      p.onGround = false
+    }
+  }
+
+  p.onGround = false
+  stepMoveX(dx)
+  stepMoveY(dy)
+
+  if (p.x < 4) {
+    p.x = 4
+    p.vx = 0
+  }
+  if (p.y < 0) p.y = 0
+
+  if (hit(p.x, p.y + 1)) {
+    p.onGround = true
+    coyote = 0.09
+  } else {
+    coyote = Math.max(0, coyote - dt)
+  }
+
+  prevX = p.x
+  prevY = p.y
+}
+
+hooks.update.push(dt => {
+  let tgt = Math.max(0, p.x - W * 0.34)
+  camX += (tgt - camX) * Math.min(1, dt * 8)
+  let cc = Math.floor(camX / CELL)
+  while (cc > origin * CHUNK + GW - VW - 24) shiftR()
+  while (cc < origin * CHUNK + 24) shiftL()
+})
+
+function drawRidge(cx, spd, base, amp, step, salt, col) {
+  ctx.fillStyle = col
+  let px = cx * spd
+  for (let sx = 0; sx < W; sx += 2) {
+    let n = n1(px + sx, step, salt)
+    let y = Math.floor(base + (n - 0.5) * amp)
+    ctx.fillRect(sx, y, 2, H - y)
+  }
+}
+
+hooks.drawWorld.unshift(cx => {
+  drawRidge(cx, 0.14, 96, 36, 70, 11, '#2b2327')
+  drawRidge(cx, 0.3, 114, 30, 42, 13, '#33292d')
+})
+
+
+
+
