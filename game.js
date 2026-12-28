@@ -1478,3 +1478,285 @@ drawBase = () => {
   ctx.restore()
   drawVitals()
 }
+
+
+const RW_N = 300
+const RW_G = 150
+
+const rwF = Array.from({ length: RW_N }, () => ({
+  x: 0, y: 0, vx: 0, vy: 0, fac: 1, og: false,
+  hp: 5, inv: 0, ht: 0, air: 1, st: 0, bur: false,
+  dead: false, dt: 0, an: 'idle', at: 0, cx: 0, fp: 0
+}))
+
+const rwG = Array.from({ length: RW_G }, () => ({
+  g: new Uint8Array(GW * GH),
+  t: new Uint8Array(GW * GH),
+  l: new Uint8Array(GW * GH),
+  o: -1
+}))
+
+const rwTr = []
+let rwHead = 0
+let rwLen = 0
+let rwAcc = 0
+let rwOn = false
+let rwFx = 0
+let rwScan = 0
+let rwPopC = 0
+
+const rwIcon = [
+  '...xx....xx.',
+  '..xxx...xxx.',
+  '.xxxx..xxxx.',
+  'xxxxx.xxxxx.',
+  '.xxxx..xxxx.',
+  '..xxx...xxx.',
+  '...xx....xx.'
+]
+
+function pushRw() {
+  let f = rwF[rwHead]
+  f.x = p.x
+  f.y = p.y
+  f.vx = p.vx
+  f.vy = p.vy
+  f.fac = p.facing
+  f.og = p.onGround
+  f.hp = p.hp
+  f.inv = p.inv
+  f.ht = p.hurtT
+  f.air = p.air
+  f.st = p.suffT
+  f.bur = p.buried
+  f.dead = p.dead
+  f.dt = p.deadT
+  f.an = anim
+  f.at = animT
+  f.cx = camX
+  f.fp = fallPeak
+
+  if ((rwHead & 1) === 0) {
+    let s = rwG[rwHead >> 1]
+    s.g.set(grid)
+    s.t.set(tint)
+    s.l.set(life)
+    s.o = origin
+  }
+
+  rwHead = (rwHead + 1) % RW_N
+  if (rwLen < RW_N) rwLen++
+}
+
+function popRw() {
+  if (rwLen <= 0) return
+  rwHead = (rwHead - 1 + RW_N) % RW_N
+  rwLen--
+  rwPopC++
+
+  if (rwPopC % 3 === 0) {
+    rwTr.unshift({ x: p.x, y: p.y, fac: p.facing, fr: curFrame() })
+    if (rwTr.length > 4) rwTr.pop()
+  }
+
+  let f = rwF[rwHead]
+  p.x = f.x
+  p.y = f.y
+  p.vx = f.vx
+  p.vy = f.vy
+  p.facing = f.fac
+  p.onGround = f.og
+  p.hp = f.hp
+  p.inv = f.inv
+  p.hurtT = f.ht
+  p.air = f.air
+  p.suffT = f.st
+  p.buried = f.bur
+  p.dead = f.dead
+  p.deadT = f.dt
+  anim = f.an
+  animT = f.at
+  camX = f.cx
+  fallPeak = f.fp
+  prevX = f.x
+  prevY = f.y
+  wasG = f.og
+  oldVy = f.vy
+
+  if ((rwHead & 1) === 0) {
+    let s = rwG[rwHead >> 1]
+    grid.set(s.g)
+    tint.set(s.t)
+    life.set(s.l)
+    origin = s.o
+  }
+}
+
+function resetRw() {
+  rwHead = 0
+  rwLen = 0
+  rwAcc = 0
+  rwOn = false
+  rwFx = 0
+  rwPopC = 0
+  rwTr.length = 0
+  pushRw()
+}
+
+resetRw()
+
+const _init5 = initChunks
+initChunks = s => {
+  _init5(s)
+  resetRw()
+}
+
+const _upd5 = updateBase
+updateBase = dt => {
+  let want = !!(keys.KeyR || keys.ShiftLeft || keys.ShiftRight)
+
+  if (want && (rwLen > 0 || rwOn)) {
+    rwOn = true
+    rwFx = Math.min(1, rwFx + dt * 11)
+    rwScan = (rwScan - dt * 140 + H) % H
+    shk = 0
+    hitFl = 0
+
+    if (rwLen > 0) {
+      rwAcc += dt
+      if (rwAcc > STEP * 3) rwAcc = STEP * 3
+      while (rwAcc >= STEP && rwLen > 0) {
+        popRw()
+        rwAcc -= STEP
+      }
+      if (Math.random() < 0.45) {
+        addPt(
+          p.x + Math.random() * p.w,
+          p.y + Math.random() * p.h,
+          (Math.random() - 0.5) * 24,
+          -14 - Math.random() * 20,
+          '#9ad4e8',
+          0.16 + Math.random() * 0.14,
+          -35,
+          1
+        )
+      }
+    }
+
+    for (let k = pts.length - 1; k >= 0; k--) {
+      let q = pts[k]
+      q.lf -= dt * 1.4
+      if (q.lf <= 0) {
+        pts.splice(k, 1)
+        continue
+      }
+      q.x += q.vx * dt
+      q.y += q.vy * dt
+    }
+    return
+  }
+
+  if (rwOn) {
+    rwOn = false
+    rwTr.length = 0
+    prevX = p.x
+    prevY = p.y
+    wasG = p.onGround
+    oldVy = p.vy
+    acc = 0
+    rwAcc = 0
+  }
+
+  rwFx = Math.max(0, rwFx - dt * 9)
+  _upd5(dt)
+
+  if (!(p.dead && p.deadT > 0.3)) {
+    rwAcc += dt
+    if (rwAcc > STEP * 3) rwAcc = STEP * 3
+    while (rwAcc >= STEP) {
+      pushRw()
+      rwAcc -= STEP
+    }
+  }
+}
+
+function drawRwGhost(cx) {
+  for (let i = 0; i < rwTr.length; i++) {
+    let tr = rwTr[i]
+    let px = Math.round(tr.x) - cx
+    let py = Math.round(tr.y)
+    let flp = tr.fac < 0
+    ctx.globalAlpha = 0.38 - i * 0.08
+    ctx.fillStyle = i === 0 ? '#a8dced' : '#5e9bb5'
+    for (let y = 0; y < tr.fr.length; y++) {
+      let row = tr.fr[y]
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === '.') continue
+        ctx.fillRect(px + (flp ? 7 - x : x), py + y, 1, 1)
+      }
+    }
+  }
+  ctx.globalAlpha = 1
+}
+
+function drawRwFx() {
+  let cx = Math.floor(camX)
+  if (rwTr.length > 0 && rwOn) drawRwGhost(cx)
+
+  if (rwFx > 0.01) {
+    ctx.fillStyle = 'rgba(30, 52, 74, ' + (0.24 * rwFx).toFixed(2) + ')'
+    ctx.fillRect(0, 0, W, H)
+
+    ctx.fillStyle = 'rgba(12, 18, 28, ' + (0.22 * rwFx).toFixed(2) + ')'
+    for (let y = 0; y < H; y += 3) {
+      ctx.fillRect(0, y, W, 1)
+    }
+
+    let b1 = Math.floor(rwScan)
+    let b2 = Math.floor((rwScan + H * 0.55) % H)
+    ctx.fillStyle = 'rgba(168, 220, 237, ' + (0.14 * rwFx).toFixed(2) + ')'
+    ctx.fillRect(0, b1, W, 3)
+    ctx.fillRect(0, b2, W, 2)
+
+    ctx.strokeStyle = 'rgba(138, 206, 230, ' + (0.65 * rwFx).toFixed(2) + ')'
+    ctx.strokeRect(1.5, 1.5, W - 3, H - 3)
+
+    if ((Math.floor(performance.now() / 160) & 1) === 0) {
+      let ix = W - 18
+      let iy = 22
+      ctx.fillStyle = '#a8dced'
+      for (let y = 0; y < rwIcon.length; y++) {
+        let row = rwIcon[y]
+        for (let x = 0; x < row.length; x++) {
+          if (row[x] === 'x') ctx.fillRect(ix + x, iy + y, 1, 1)
+        }
+      }
+    }
+  }
+
+  let bw = 48
+  let bx = 6
+  let by = 16
+  let pct = rwLen / RW_N
+  ctx.fillStyle = '#1b1619'
+  ctx.fillRect(bx - 1, by - 1, bw + 2, 5)
+  ctx.fillStyle = '#2d2629'
+  ctx.fillRect(bx, by, bw, 3)
+  ctx.fillStyle = rwOn ? '#a8dced' : '#5e9bb5'
+  ctx.fillRect(bx, by, Math.round(bw * pct), 3)
+
+  ctx.fillStyle = '#1b1619'
+  for (let s = 1; s < 5; s++) {
+    ctx.fillRect(bx + Math.round((bw * s) / 5), by, 1, 3)
+  }
+}
+
+const _drw5 = drawBase
+drawBase = () => {
+  _drw5()
+  drawRwFx()
+}
+
+
+
+
