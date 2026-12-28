@@ -917,5 +917,278 @@ hooks.drawWorld.unshift(cx => {
 })
 
 
+const spCol = {
+  c: '#8c4a38',
+  d: '#5e2f24',
+  s: '#d69e54',
+  k: '#d9cbb8',
+  e: '#241e22',
+  b: '#3c3438'
+}
+
+const sp = {
+  i0: [
+    '..cccc..', '.cccccc.', '.cckkec.', '.cckkkc.',
+    '..ssss..', '.sccccs.', '.dccccd.', '..cccc..',
+    '..bbbb..', '..b..b..', '..b..b..', '..b..b..'
+  ],
+  i1: [
+    '........', '..cccc..', '.cccccc.', '.cckkec.',
+    '.sskkkc.', 's.ssss..', '.dccccd.', '..cccc..',
+    '..bbbb..', '..b..b..', '..b..b..', '..b..b..'
+  ],
+  r0: [
+    '..cccc..', '.cccccc.', '.cckkec.', '.cckkkc.',
+    'ssssss..', 's.cccc..', '..dccc..', '..cccc..',
+    '.bb..bb.', 'bb....bb', 'b......b', '........'
+  ],
+  r1: [
+    '........', '..cccc..', '.cccccc.', '.cckkec.',
+    'ssskkkc.', '..ssss..', '.dcccc..', '..cccc..',
+    '..bbbb..', '..b.b...', '..b..b..', '..b.....'
+  ],
+  r2: [
+    '..cccc..', '.cccccc.', '.cckkec.', '.cckkkc.',
+    '.sssss..', 's.cccc..', '..cccd..', '..cccc..',
+    '..b..bb.', '.bb...b.', '.b......', '........'
+  ],
+  r3: [
+    '........', '..cccc..', '.cccccc.', '.cckkec.',
+    '.sskkkc.', 's.ssss..', '..cccd..', '..cccc..',
+    '..bbbb..', '...b.b..', '..b..b..', '.....b..'
+  ],
+  jp: [
+    '..cccc..', '.cccccc.', '.cckkec.', '.cckkkc.',
+    '..ssss..', '.sccccs.', 's.cccc..', 's.bbbb..',
+    '..b..bb.', '.bb.....', '........', '........'
+  ],
+  fl: [
+    's.cccc..', '.sccccc.', '.cckkec.', '.cckkkc.',
+    '..ssss..', '.dccccd.', '..cccc..', '..bbbb..',
+    '.bb..bb.', '.b....b.', '........', '........'
+  ],
+  sw: [
+    '........', '..cccc..', '.cccccc.', '.cckkec.',
+    'ssskkkc.', '..sssss.', '.dcccc..', '..bbbb..',
+    '.bb..bb.', '........', '........', '........'
+  ],
+  ht: [
+    '..cccc..', '.cccccc.', '.cckeec.', '.cckkkc.',
+    '.sssss..', 's.ccccs.', '..dccc..', '.bb..bb.',
+    'bb....b.', '........', '........', '........'
+  ]
+}
+
+const pts = []
+const motes = []
+let anim = 'idle'
+let animT = 0
+let stepT = 0
+let wasG = true
+let wasW = false
+let oldVy = 0
+
+for (let k = 0; k < 18; k++) {
+  motes.push({
+    x: Math.random() * W,
+    y: Math.random() * (H * 0.7),
+    vx: -5 - Math.random() * 8,
+    ph: Math.random() * 6.28
+  })
+}
+
+function mCol(m) {
+  let l = pal[m]
+  if (!l) return '#b5a38c'
+  let c = l[(Math.random() * l.length) | 0]
+  return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'
+}
+
+function addPt(x, y, vx, vy, col, max, g, sz) {
+  if (pts.length > 150) pts.shift()
+  pts.push({ x, y, vx, vy, col, lf: max, max, g: g === undefined ? 220 : g, sz: sz || 1 })
+}
+
+function puff(x, y, n, col, spd, up, g) {
+  for (let k = 0; k < n; k++) {
+    let a = Math.random() * Math.PI * 2
+    let s = (0.3 + Math.random() * 0.7) * spd
+    addPt(
+      x + (Math.random() - 0.5) * 4,
+      y + (Math.random() - 0.5) * 2,
+      Math.cos(a) * s,
+      Math.sin(a) * s - up,
+      col,
+      0.18 + Math.random() * 0.24,
+      g === undefined ? 240 : g,
+      Math.random() < 0.35 ? 2 : 1
+    )
+  }
+}
+
+window.onDig = (x, y, d, m) => {
+  if (Math.random() < 0.45) {
+    addPt(x, y, -d * (14 + Math.random() * 24), -(18 + Math.random() * 32), mCol(m), 0.22 + Math.random() * 0.16, 240, 1)
+  }
+}
+
+function footMat() {
+  let wy = Math.floor((p.y + p.h + 1) / CELL)
+  let m1 = wCell(Math.floor((p.x + p.w * 0.5) / CELL), wy)
+  if (solid(m1)) return m1
+  let m2 = wCell(Math.floor((p.x + 1) / CELL), wy)
+  if (solid(m2)) return m2
+  let m3 = wCell(Math.floor((p.x + p.w - 1) / CELL), wy)
+  return solid(m3) ? m3 : SAND
+}
+
+function curFrame() {
+  if (anim === 'hurt') return sp.ht
+  if (anim === 'swim') return sp.sw
+  if (anim === 'jump') return sp.jp
+  if (anim === 'fall') return sp.fl
+  if (anim === 'run') {
+    let f = Math.floor(animT * 11) & 3
+    return f === 0 ? sp.r0 : f === 1 ? sp.r1 : f === 2 ? sp.r2 : sp.r3
+  }
+  return (Math.floor(animT * 2.2) & 1) === 0 ? sp.i0 : sp.i1
+}
+
+function drawSpr(cx) {
+  if (p.inv > 0 && !p.dead && p.hurtT <= 0 && (Math.floor(p.inv * 18) & 1) === 0) return
+  let px = Math.round(p.x) - cx
+  let py = Math.round(p.y)
+  let rows = curFrame()
+  let flp = p.facing < 0
+  let flash = p.hurtT > 0.14
+  for (let y = 0; y < rows.length; y++) {
+    let row = rows[y]
+    for (let x = 0; x < row.length; x++) {
+      let ch = row[x]
+      if (ch === '.') continue
+      ctx.fillStyle = flash ? '#f2e8d5' : spCol[ch]
+      ctx.fillRect(px + (flp ? 7 - x : x), py + y, 1, 1)
+    }
+  }
+}
+
+function drawPts(cx) {
+  for (let k = 0; k < motes.length; k++) {
+    let m = motes[k]
+    ctx.fillStyle = 'rgba(217, 203, 184, 0.18)'
+    ctx.fillRect(Math.round(m.x), Math.round(m.y), 1, 1)
+  }
+  for (let k = 0; k < pts.length; k++) {
+    let q = pts[k]
+    let sx = Math.round(q.x) - cx
+    let sy = Math.round(q.y)
+    if (sx < -4 || sx > W + 4 || sy < -4 || sy > H + 4) continue
+    ctx.globalAlpha = Math.max(0, Math.min(1, q.lf / q.max))
+    ctx.fillStyle = q.col
+    ctx.fillRect(sx, sy, q.sz, q.sz)
+  }
+  ctx.globalAlpha = 1
+}
+
+hooks.keyDown.push(e => {
+  if (e.code === 'KeyN') pts.length = 0
+})
+
+hooks.update.push(dt => {
+  let wet = wetCnt(p.x, p.y) >= 6
+  if (wet !== wasW) {
+    puff(p.x + p.w * 0.5, p.y + p.h * 0.5, 8, mCol(WATER), 48, 36, 220)
+  }
+  if (wasG && !p.onGround && p.vy < -100) {
+    puff(p.x + p.w * 0.5, p.y + p.h, 5, mCol(footMat()), 32, 18, 200)
+  }
+  if (!wasG && p.onGround && oldVy > 75) {
+    puff(p.x + p.w * 0.5, p.y + p.h, oldVy > 165 ? 9 : 5, mCol(footMat()), 38, 22, 220)
+  }
+
+  if (p.onGround && Math.abs(p.vx) > 22) {
+    stepT += dt
+    if (stepT > 0.14) {
+      stepT = 0
+      addPt(
+        p.x + p.w * 0.5 - p.facing * 2,
+        p.y + p.h - 1,
+        -p.facing * (12 + Math.random() * 18),
+        -(12 + Math.random() * 18),
+        mCol(footMat()),
+        0.2 + Math.random() * 0.16,
+        180,
+        1
+      )
+    }
+  } else if (wet && (Math.abs(p.vx) > 18 || Math.abs(p.vy) > 18)) {
+    stepT += dt
+    if (stepT > 0.18) {
+      stepT = 0
+      addPt(p.x + p.w * 0.5, p.y + 3, (Math.random() - 0.5) * 10, -18 - Math.random() * 10, '#b8d4e3', 0.35 + Math.random() * 0.25, -25, 1)
+    }
+  } else {
+    stepT = 0.08
+  }
+
+  let nxt = 'idle'
+  if (p.hurtT > 0 || p.dead) nxt = 'hurt'
+  else if (wet && !p.onGround) nxt = 'swim'
+  else if (!p.onGround) nxt = p.vy < 0 ? 'jump' : 'fall'
+  else if (Math.abs(p.vx) > 12) nxt = 'run'
+
+  if (nxt !== anim) {
+    anim = nxt
+    animT = 0
+  } else {
+    animT += dt
+  }
+
+  for (let k = 0; k < motes.length; k++) {
+    let m = motes[k]
+    m.ph += dt * 1.6
+    m.x += m.vx * dt
+    m.y += Math.sin(m.ph) * 4 * dt
+    if (m.x < 0) {
+      m.x += W
+      m.y = Math.random() * (H * 0.7)
+    }
+  }
+
+  for (let k = pts.length - 1; k >= 0; k--) {
+    let q = pts[k]
+    q.lf -= dt
+    if (q.lf <= 0) {
+      pts.splice(k, 1)
+      continue
+    }
+    q.vy += q.g * dt
+    q.x += q.vx * dt
+    q.y += q.vy * dt
+  }
+
+  wasG = p.onGround
+  wasW = wet
+  oldVy = p.vy
+})
+
+drawBase = () => {
+  let cx = Math.floor(camX)
+  ctx.fillStyle = '#241e22'
+  ctx.fillRect(0, 0, W, H)
+
+  for (let i = 0; i < hooks.drawWorld.length; i++) {
+    hooks.drawWorld[i](cx)
+  }
+
+  drawSpr(cx)
+  drawPts(cx)
+
+  for (let i = 0; i < hooks.drawHud.length; i++) {
+    hooks.drawHud[i](cx)
+  }
+}
+
+
 
 
