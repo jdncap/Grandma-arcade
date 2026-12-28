@@ -7,6 +7,20 @@ const ctx = cvs.getContext('2d')
 
 const W = 320
 const H = 180
+const CELL = 2
+const VW = W / CELL
+const GH = H / CELL
+
+let camX = 0
+
+const hooks = {
+  keyDown: [],
+  update: [],
+  drawWorld: [],
+  drawHud: []
+}
+
+let floorOverride = null
 
 const keys = {}
 
@@ -14,6 +28,9 @@ window.addEventListener('keydown', e => {
   keys[e.code] = true
   if (e.code === 'Space' || e.code.startsWith('Arrow')) {
     e.preventDefault()
+  }
+  for (let i = 0; i < hooks.keyDown.length; i++) {
+    hooks.keyDown[i](e)
   }
 })
 
@@ -34,7 +51,7 @@ const p = {
 
 const floorY = 148
 
-function update(dt) {
+let updateBase = dt => {
   let move = 0
   if (keys.ArrowLeft || keys.KeyA) move -= 1
   if (keys.ArrowRight || keys.KeyD) move += 1
@@ -60,33 +77,39 @@ function update(dt) {
   p.x += p.vx * dt
   p.y += p.vy * dt
 
-  if (p.x < 0) {
-    p.x = 0
-    p.vx = 0
-  }
-  if (p.x + p.w > W) {
-    p.x = W - p.w
-    p.vx = 0
+  if (floorOverride) {
+    floorOverride(dt)
+  } else {
+    if (p.x < 0) {
+      p.x = 0
+      p.vx = 0
+    }
+    if (p.x + p.w > W) {
+      p.x = W - p.w
+      p.vx = 0
+    }
+    if (p.y + p.h >= floorY) {
+      p.y = floorY - p.h
+      p.vy = 0
+      p.onGround = true
+    }
   }
 
-  if (p.y + p.h >= floorY) {
-    p.y = floorY - p.h
-    p.vy = 0
-    p.onGround = true
+  for (let i = 0; i < hooks.update.length; i++) {
+    hooks.update[i](dt)
   }
 }
 
-function draw() {
+let drawBase = () => {
+  let cx = Math.floor(camX)
   ctx.fillStyle = '#241e22'
   ctx.fillRect(0, 0, W, H)
 
-  ctx.fillStyle = '#473c38'
-  ctx.fillRect(0, floorY, W, H - floorY)
+  for (let i = 0; i < hooks.drawWorld.length; i++) {
+    hooks.drawWorld[i](cx)
+  }
 
-  ctx.fillStyle = '#63534c'
-  ctx.fillRect(0, floorY, W, 2)
-
-  const px = Math.round(p.x)
+  const px = Math.round(p.x) - cx
   const py = Math.round(p.y)
 
   ctx.fillStyle = '#d9cbb8'
@@ -95,6 +118,10 @@ function draw() {
   ctx.fillStyle = '#241e22'
   const ex = p.facing > 0 ? px + 5 : px + 1
   ctx.fillRect(ex, py + 3, 2, 2)
+
+  for (let i = 0; i < hooks.drawHud.length; i++) {
+    hooks.drawHud[i](cx)
+  }
 }
 
 let last = 0
@@ -102,8 +129,8 @@ function loop(t) {
   if (!last) last = t
   const dt = Math.min((t - last) / 1000, 0.05)
   last = t
-  update(dt)
-  draw()
+  updateBase(dt)
+  drawBase()
   requestAnimationFrame(loop)
 }
 
@@ -1757,6 +1784,464 @@ drawBase = () => {
   drawRwFx()
 }
 
+const MOSS = 8
+const ASH = 9
+const EMBER = 10
 
+const BAND = CHUNK * 9
+const BLW = 28
+
+pal[MOSS] = [[78, 107, 68], [66, 94, 58], [92, 122, 76], [58, 82, 52]]
+pal[ASH] = [[88, 82, 84], [76, 71, 74], [102, 95, 96], [68, 63, 66]]
+pal[EMBER] = [[156, 56, 34], [188, 78, 38], [122, 46, 34], [214, 104, 44]]
+
+swCol[MOSS] = '#4e6b44'
+swCol[ASH] = '#585254'
+swCol[EMBER] = '#bc4e26'
+
+const cdirs = [[0, -1], [1, 0], [-1, 0], [0, 1]]
+
+const bCol = [
+  { sky: [36, 30, 34], r1: [43, 35, 39], r2: [51, 41, 45] },
+  { sky: [29, 36, 34], r1: [35, 45, 41], r2: [42, 55, 49] },
+  { sky: [24, 29, 38], r1: [31, 38, 51], r2: [38, 48, 64] },
+  { sky: [38, 25, 24], r1: [49, 31, 29], r2: [61, 38, 35] }
+]
+
+const bCache = [0]
+
+solid = m => m === SAND || m === STONE || m === WOOD || m === ASH || m === EMBER
+loose = m => m === SAND || m === ASH
+window.isHot = m => m === EMBER
+
+hooks.keyDown.push(e => {
+  if (e.code === 'Digit6') ms.mat = MOSS
+  if (e.code === 'Digit7') ms.mat = ASH
+  if (e.code === 'Digit8') ms.mat = EMBER
+})
+
+paintBrush = () => {
+  if (!ms.down) return
+  let wx = Math.floor((camX + ms.sx) / CELL)
+  let gx = wx - origin * CHUNK
+  let gy = Math.floor(ms.sy / CELL)
+  let m = ms.btn === 2 ? EMPTY : ms.mat
+  let r = ms.rad
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r) continue
+      let x = gx + dx, y = gy + dy
+      if (!inB(x, y)) continue
+      let cur = grid[y * GW + x]
+      if ((m === SAND || m === ASH || m === WATER || m === FIRE) && Math.random() < 0.25) continue
+      if (m === FIRE && (cur === WOOD || cur === MOSS)) {
+        setC(x, y, FIRE, 70 + ((Math.random() * 40) | 0))
+        continue
+      }
+      if (m !== EMPTY && m !== STONE && m !== WOOD && m !== EMBER && (cur === STONE || cur === WOOD || cur === EMBER)) continue
+      setC(x, y, m)
+    }
+  }
+}
+
+doWat = (x, y, i) => {
+  if (inB(x, y + 1)) {
+    let bm = grid[(y + 1) * GW + x]
+    if (bm === FIRE) {
+      quench(x, y + 1, x, y)
+      return
+    }
+    if (bm === EMBER) {
+      setC(x, y + 1, STONE)
+      setC(x, y, STEAM)
+      moved[(y + 1) * GW + x] = 1
+      moved[i] = 1
+      return
+    }
+  }
+  if (Math.random() < 0.015) tint[i] = (Math.random() * 4) | 0
+  if (okWat(x, y + 1)) return sw(i, (y + 1) * GW + x)
+  let d = Math.random() < 0.5 ? -1 : 1
+  if (okWat(x + d, y + 1)) return sw(i, (y + 1) * GW + x + d)
+  if (okWat(x - d, y + 1)) return sw(i, (y + 1) * GW + x - d)
+  if (!slideWat(x, y, d)) slideWat(x, y, -d)
+}
+
+doFire = (x, y, i) => {
+  for (let k = 0; k < fdirs.length; k++) {
+    let nx = x + fdirs[k][0]
+    let ny = y + fdirs[k][1]
+    if (!inB(nx, ny)) continue
+    let ni = ny * GW + nx
+    let nm = grid[ni]
+    if (nm === WATER) return quench(x, y, nx, ny)
+    if (nm === WOOD && Math.random() < (fdirs[k][1] < 0 ? 0.08 : 0.035)) {
+      setC(nx, ny, FIRE, 65 + ((Math.random() * 45) | 0))
+      moved[ni] = 1
+    } else if (nm === MOSS && Math.random() < (fdirs[k][1] < 0 ? 0.16 : 0.1)) {
+      setC(nx, ny, FIRE, 28 + ((Math.random() * 22) | 0))
+      moved[ni] = 1
+    }
+  }
+  if (life[i] <= 1) {
+    setC(x, y, Math.random() < 0.35 ? SMOKE : EMPTY)
+    return
+  }
+  life[i]--
+  if (Math.random() < 0.35) tint[i] = (Math.random() * 4) | 0
+  if (inB(x, y - 1) && grid[(y - 1) * GW + x] === EMPTY && Math.random() < 0.05) {
+    setC(x, y - 1, SMOKE)
+    moved[(y - 1) * GW + x] = 1
+  }
+  if (life[i] < 45 && Math.random() < 0.55) {
+    let d = Math.random() < 0.5 ? -1 : 1
+    if (okGas(x, y - 1, 0)) sw(i, (y - 1) * GW + x)
+    else if (okGas(x + d, y - 1, 0)) sw(i, (y - 1) * GW + x + d)
+  }
+}
+
+function doAsh(x, y, i) {
+  if (Math.random() < 0.25) return
+  if (okSand(x, y + 1)) {
+    if (grid[(y + 1) * GW + x] === WATER && Math.random() < 0.65) return
+    let dr = Math.random() < 0.35 ? (Math.random() < 0.5 ? -1 : 1) : 0
+    if (dr !== 0 && okSand(x + dr, y + 1)) sw(i, (y + 1) * GW + x + dr)
+    else sw(i, (y + 1) * GW + x)
+    return
+  }
+  let d = Math.random() < 0.5 ? -1 : 1
+  if (okSand(x + d, y + 1)) sw(i, (y + 1) * GW + x + d)
+  else if (okSand(x - d, y + 1)) sw(i, (y + 1) * GW + x - d)
+}
+
+function doEmb(x, y, i) {
+  if (Math.random() < 0.07) tint[i] = (Math.random() * 4) | 0
+  for (let k = 0; k < cdirs.length; k++) {
+    let nx = x + cdirs[k][0]
+    let ny = y + cdirs[k][1]
+    if (!inB(nx, ny)) continue
+    let ni = ny * GW + nx
+    let nm = grid[ni]
+    if (nm === WATER) {
+      setC(x, y, STONE)
+      setC(nx, ny, STEAM)
+      moved[i] = 1
+      moved[ni] = 1
+      return
+    }
+    if ((nm === WOOD || nm === MOSS) && Math.random() < 0.02) {
+      setC(nx, ny, FIRE, 50 + ((Math.random() * 35) | 0))
+      moved[ni] = 1
+    }
+  }
+  if (inB(x, y - 1) && grid[(y - 1) * GW + x] === EMPTY && Math.random() < 0.011) {
+    setC(x, y - 1, FIRE, 18 + ((Math.random() * 18) | 0))
+    moved[(y - 1) * GW + x] = 1
+  }
+}
+
+window.extraCell = (m, x, y, i) => {
+  if (m === ASH) doAsh(x, y, i)
+  else if (m === EMBER) doEmb(x, y, i)
+}
+
+function bandBio(b) {
+  if (b <= 0) return 0
+  while (bCache.length <= b) {
+    let n = bCache.length
+    let prev = bCache[n - 1]
+    let pick = hInt(Math.imul(n, 2654435761) ^ 71) % 3
+    bCache.push((prev + 1 + pick) % 4)
+  }
+  return bCache[b]
+}
+
+function bBlend(wx) {
+  if (wx < 0) return { a: 0, b: 0, t: 0 }
+  let band = Math.floor(wx / BAND)
+  let loc = wx - band * BAND
+  let a = bandBio(band)
+  if (loc > BAND - BLW) {
+    let f = (loc - (BAND - BLW)) / BLW
+    let t = f * f * (3 - 2 * f)
+    return { a, b: bandBio(band + 1), t }
+  }
+  return { a, b: a, t: 0 }
+}
+
+function bAt(wx) {
+  let bl = bBlend(wx)
+  return bl.t > 0.5 ? bl.b : bl.a
+}
+
+function bSurf(b, wx) {
+  if (b === 0) return 60 + (n1(wx, 46, 1) - 0.5) * 26 + (n1(wx, 16, 2) - 0.5) * 9
+  if (b === 1) {
+    let raw = (n1(wx, 34, 5) - 0.5) * 22
+    let st = Math.round(raw / 5) * 5
+    return 58 + st * 0.7 + raw * 0.3 + (n1(wx, 12, 6) - 0.5) * 5
+  }
+  if (b === 2) return 68 + (n1(wx, 38, 8) - 0.5) * 18 + (n1(wx, 12, 9) - 0.5) * 8
+  return 61 + (n1(wx, 28, 12) - 0.5) * 26 + (n1(wx, 9, 14) - 0.5) * 11
+}
+
+topY = wx => {
+  let bl = bBlend(wx)
+  let y = bSurf(bl.a, wx)
+  if (bl.t > 0) y = y * (1 - bl.t) + bSurf(bl.b, wx) * bl.t
+  if (wx < 26) {
+    let t = Math.max(0, Math.min(1, (wx - 8) / 18))
+    y = 63 * (1 - t) + y * t
+  }
+  return Math.max(34, Math.min(77, Math.round(y)))
+}
+
+function mkBridge(sx, hs, w0, w1, r, brk) {
+  let by = WY - 2
+  let a = Math.max(1, w0 - 2)
+  let b = Math.min(CHUNK - 2, w1 + 2)
+  for (let lx = a; lx <= b; lx++) {
+    if (brk && r() < 0.16) continue
+    putDet(sx + lx, by, WOOD, r)
+    putDet(sx + lx, by + 1, WOOD, r)
+  }
+  for (let y = by + 2; y < hs[a]; y++) putDet(sx + a, y, WOOD, r)
+  for (let y = by + 2; y < hs[b]; y++) putDet(sx + b, y, WOOD, r)
+}
+
+genC = (slot, cx) => {
+  let r = rng(hInt(Math.imul(cx, 1597334677) ^ 91))
+  let sx = slot * CHUNK
+  let hs = new Int16Array(CHUNK)
+  let rfs = new Int16Array(CHUNK)
+
+  for (let lx = 0; lx < CHUNK; lx++) {
+    let wx = cx * CHUNK + lx
+    let gx = sx + lx
+    let bl = bBlend(wx)
+    let b = bl.t > 0.5 ? bl.b : bl.a
+    let sy = topY(wx)
+    hs[lx] = sy
+
+    for (let y = 0; y < GH; y++) {
+      let i = y * GW + gx
+      grid[i] = 0
+      tint[i] = 0
+      life[i] = 0
+    }
+
+    let cw = 0
+    if (bl.a === 2 && bl.b === 2) cw = 1
+    else if (bl.a === 2) cw = 1 - bl.t
+    else if (bl.b === 2) cw = bl.t
+
+    let ry = 0
+    if (cw > 0.08) {
+      let cap = Math.min(sy, WY) - 24
+      let tgt = Math.min(cap, Math.round(13 + n1(wx, 18, 19) * 12))
+      ry = Math.max(0, Math.round(tgt * cw))
+      for (let y = 0; y < ry; y++) putDet(gx, y, STONE, r)
+      if (cw > 0.5 && r() < 0.12 && ry + 6 < cap) {
+        let dp = 2 + ((r() * 5) | 0)
+        for (let y = ry; y < ry + dp; y++) putDet(gx, y, STONE, r)
+      }
+    }
+    rfs[lx] = ry
+
+    if (sy > WY && b !== 3) {
+      for (let y = WY; y < sy; y++) putDet(gx, y, WATER, r)
+    }
+
+    if (b === 3) {
+      let ad = 3 + Math.floor(n1(wx, 10, 15) * 5)
+      let st = Math.min(GH, sy + ad)
+      if (sy > WY + 1) {
+        for (let y = sy; y < Math.min(GH, sy + 2); y++) putDet(gx, y, EMBER, r)
+        for (let y = sy + 2; y < GH; y++) putDet(gx, y, STONE, r)
+        if (r() < 0.25) putDet(gx, sy - 1, FIRE, r, 45)
+      } else {
+        for (let y = sy; y < st; y++) putDet(gx, y, ASH, r)
+        for (let y = st; y < GH; y++) putDet(gx, y, STONE, r)
+      }
+    } else if (b === 1) {
+      let td = 2 + Math.floor(n1(wx, 11, 16) * 3)
+      let st = Math.min(GH, sy + td)
+      if (sy <= WY) {
+        putDet(gx, sy - 1, MOSS, r)
+        if (r() < 0.45) putDet(gx, sy - 2, MOSS, r)
+      }
+      for (let y = sy; y < st; y++) putDet(gx, y, r() < 0.65 ? SAND : STONE, r)
+      for (let y = st; y < GH; y++) putDet(gx, y, STONE, r)
+    } else {
+      let sd0 = (b === 0 ? 5 : 3) + Math.floor(n1(wx, 12, 4) * (b === 0 ? 8 : 4))
+      let st = Math.min(GH, sy + sd0)
+      for (let y = sy; y < st; y++) putDet(gx, y, SAND, r)
+      for (let y = st; y < GH; y++) {
+        putDet(gx, y, y < GH - 4 && y > st + 3 && h01(wx * 31 + y * 17, 7) < 0.08 ? SAND : STONE, r)
+      }
+    }
+  }
+
+  if (cx < 1) return
+  let mb = bAt(cx * CHUNK + (CHUNK >> 1))
+
+  let w0 = -1, w1 = -1
+  for (let lx = 2; lx < CHUNK - 2; lx++) {
+    if (hs[lx] > WY) {
+      if (w0 < 0) w0 = lx
+      w1 = lx
+    }
+  }
+
+  if (w0 >= 0 && w1 - w0 >= 6 && mb !== 3 && r() < 0.72) {
+    mkBridge(sx, hs, w0, w1, r, false)
+    return
+  }
+
+  if (mb === 1 && r() < 0.72) {
+    let rx = 4 + ((r() * (CHUNK - 16)) | 0)
+    let rw = 10 + ((r() * 5) | 0)
+    let by = Math.min(hs[rx], hs[rx + rw - 1])
+    if (by <= WY - 1 && by > 38) {
+      let ty = by - (8 + ((r() * 4) | 0))
+      for (let y = ty; y < hs[rx] + 1; y++) {
+        putDet(sx + rx, y, STONE, r)
+        putDet(sx + rx + 1, y, STONE, r)
+      }
+      for (let y = ty; y < hs[rx + rw - 1] + 1; y++) {
+        putDet(sx + rx + rw - 2, y, STONE, r)
+        putDet(sx + rx + rw - 1, y, STONE, r)
+      }
+      for (let lx = rx; lx < rx + rw; lx++) {
+        putDet(sx + lx, ty, WOOD, r)
+        putDet(sx + lx, ty + 1, WOOD, r)
+        if (r() < 0.75) putDet(sx + lx, ty - 1, MOSS, r)
+        if (lx > rx + 2 && lx < rx + rw - 3 && r() < 0.35) {
+          let vl = 2 + ((r() * 5) | 0)
+          for (let vy = 0; vy < vl; vy++) putDet(sx + lx, ty + 2 + vy, MOSS, r)
+        }
+      }
+    }
+    return
+  }
+
+  if (mb === 2 && r() < 0.65) {
+    let px = 4 + ((r() * (CHUNK - 14)) | 0)
+    let pw = 8 + ((r() * 5) | 0)
+    let py = WY - 3
+    if (rfs[px] < py - 14) {
+      for (let lx = px; lx < px + pw; lx++) {
+        putDet(sx + lx, py, WOOD, r)
+        putDet(sx + lx, py + 1, WOOD, r)
+      }
+      for (let y = py + 2; y < hs[px]; y++) putDet(sx + px, y, WOOD, r)
+      for (let y = py + 2; y < hs[px + pw - 1]; y++) putDet(sx + px + pw - 1, y, WOOD, r)
+    }
+    return
+  }
+
+  if (mb === 3) {
+    if (w0 >= 0 && w1 - w0 >= 5 && r() < 0.65) {
+      mkBridge(sx, hs, w0, w1, r, true)
+    } else if (r() < 0.58) {
+      let vx = 6 + ((r() * (CHUNK - 12)) | 0)
+      let vy = hs[vx]
+      for (let dx = -2; dx <= 2; dx++) {
+        putDet(sx + vx + dx, vy, EMBER, r)
+        putDet(sx + vx + dx, vy + 1, STONE, r)
+      }
+      putDet(sx + vx, vy - 1, FIRE, r, 65)
+    }
+    return
+  }
+
+  if (r() < 0.44) {
+    let rx = 5 + ((r() * (CHUNK - 16)) | 0)
+    let rw = 8 + ((r() * 6) | 0)
+    let by = Math.min(hs[rx], hs[rx + rw - 1])
+    if (by <= WY - 2 && by > 38) {
+      let ty = by - (7 + ((r() * 4) | 0))
+      for (let y = ty; y < hs[rx] + 1; y++) {
+        putDet(sx + rx, y, WOOD, r)
+        putDet(sx + rx + 1, y, WOOD, r)
+      }
+      for (let y = ty; y < hs[rx + rw - 1] + 1; y++) {
+        putDet(sx + rx + rw - 2, y, WOOD, r)
+        putDet(sx + rx + rw - 1, y, WOOD, r)
+      }
+      for (let lx = rx; lx < rx + rw; lx++) {
+        putDet(sx + lx, ty, WOOD, r)
+        putDet(sx + lx, ty + 1, WOOD, r)
+        if (r() < 0.55) putDet(sx + lx, ty - 1, SAND, r)
+      }
+      if (r() < 0.35) {
+        let fx = sx + rx + (rw >> 1)
+        putDet(fx, ty, FIRE, r, 85)
+        putDet(fx + 1, ty, FIRE, r, 75)
+      }
+    }
+  } else if (r() < 0.28) {
+    let fx = 6 + ((r() * (CHUNK - 12)) | 0)
+    let fy = hs[fx]
+    if (fy <= WY - 2) {
+      for (let dx = -2; dx <= 2; dx++) putDet(sx + fx + dx, fy, STONE, r)
+      putDet(sx + fx - 1, fy - 1, WOOD, r)
+      putDet(sx + fx, fy - 1, WOOD, r)
+      putDet(sx + fx + 1, fy - 1, WOOD, r)
+      putDet(sx + fx, fy - 2, FIRE, r, 90)
+    }
+  }
+}
+
+function lCol(a, b, t) {
+  let r = Math.round(a[0] + (b[0] - a[0]) * t)
+  let g = Math.round(a[1] + (b[1] - a[1]) * t)
+  let bl = Math.round(a[2] + (b[2] - a[2]) * t)
+  return 'rgb(' + r + ',' + g + ',' + bl + ')'
+}
+
+hooks.drawWorld[0] = cx => {
+  let bl = bBlend(Math.floor((cx + W * 0.5) / CELL))
+  let a = bCol[bl.a]
+  let b = bCol[bl.b]
+  ctx.fillStyle = lCol(a.sky, b.sky, bl.t)
+  ctx.fillRect(0, 0, W, H)
+  drawRidge(cx, 0.14, 96, 36, 70, 11, lCol(a.r1, b.r1, bl.t))
+  drawRidge(cx, 0.3, 114, 30, 42, 13, lCol(a.r2, b.r2, bl.t))
+}
+
+hooks.drawHud[0] = cx => {
+  let mats = [SAND, STONE, WATER, WOOD, FIRE, MOSS, ASH, EMBER]
+  for (let k = 0; k < mats.length; k++) {
+    let m = mats[k]
+    ctx.fillStyle = swCol[m]
+    ctx.fillRect(6 + k * 9, 6, 6, 6)
+    ctx.strokeStyle = ms.mat === m ? '#d9cbb8' : '#3a332e'
+    ctx.strokeRect(5.5 + k * 9, 5.5, 7, 7)
+  }
+  ctx.strokeStyle = 'rgba(217, 203, 184, 0.45)'
+  let mx = Math.floor((cx + ms.sx) / CELL) * CELL - cx
+  let my = Math.floor(ms.sy / CELL) * CELL
+  ctx.strokeRect(mx - ms.rad * CELL + 0.5, my - ms.rad * CELL + 0.5, (ms.rad * 2 + 1) * CELL, (ms.rad * 2 + 1) * CELL)
+}
+
+hooks.update.push(() => {
+  if (rwOn || p.dead) return
+  let b = bAt(Math.floor((camX + W * 0.5) / CELL))
+  if (b === 3 && Math.random() < 0.12) {
+    addPt(camX + Math.random() * W, H - 8, -8 - Math.random() * 14, -22 - Math.random() * 24, '#e86a2c', 0.65 + Math.random() * 0.5, -18, 1)
+  } else if (b === 1 && Math.random() < 0.08) {
+    addPt(camX + Math.random() * W, 30 + Math.random() * 90, -6 + Math.random() * 12, -8 - Math.random() * 8, '#95b57c', 0.8 + Math.random() * 0.6, -4, 1)
+  }
+})
+
+const _init6 = initChunks
+initChunks = s => {
+  bCache.length = 1
+  bCache[0] = 0
+  _init6(s)
+}
+
+initChunks(sd)
 
 
