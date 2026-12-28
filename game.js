@@ -1190,5 +1190,291 @@ drawBase = () => {
 }
 
 
+let shk = 0
+let hitFl = 0
+let fallPeak = 0
 
+const skull = [
+  '..xxxx..',
+  '.xxxxxx.',
+  'xx.xx.xx',
+  'xx.xx.xx',
+  '.xxxxxx.',
+  '..x..x..',
+  '.xx..xx.'
+]
 
+function resetHp() {
+  p.hp = 5
+  p.maxHp = 5
+  p.inv = 0
+  p.hurtT = 0
+  p.air = 1
+  p.suffT = 0
+  p.buried = false
+  p.dead = false
+  p.deadT = 0
+  shk = 0
+  hitFl = 0
+  fallPeak = 0
+}
+
+resetHp()
+
+const _init3 = initChunks
+initChunks = s => {
+  _init3(s)
+  pts.length = 0
+  resetHp()
+}
+
+function hurt(dmg, kx, ky, col) {
+  if (p.dead || p.inv > 0) return
+  p.hp = Math.max(0, p.hp - dmg)
+  p.inv = 0.9
+  p.hurtT = 0.24
+  p.vx = kx
+  p.vy = ky
+  p.onGround = false
+  shk = 4.5
+  hitFl = 0.24
+  puff(p.x + p.w * 0.5, p.y + p.h * 0.5, 10, col || '#e86a2c', 55, 30, 180)
+  if (p.hp <= 0) {
+    p.dead = true
+    p.deadT = 0
+    shk = 7
+    puff(p.x + p.w * 0.5, p.y + p.h * 0.5, 18, '#d69e54', 70, 42, 220)
+  }
+}
+
+function checkHaz(dt) {
+  if (p.dead) return
+
+  let x0 = Math.floor(p.x / CELL)
+  let x1 = Math.floor((p.x + p.w - 0.01) / CELL)
+  let y0 = Math.floor(p.y / CELL)
+  let y1 = Math.floor((p.y + p.h - 0.01) / CELL)
+
+  let wet = wetCnt(p.x, p.y) >= 6
+  if (wet) {
+    fallPeak = 0
+  } else if (!p.onGround) {
+    if (p.vy > fallPeak) fallPeak = p.vy
+  } else {
+    if (fallPeak > 246) {
+      hurt(1, p.vx * 0.35, -95, mCol(footMat()))
+      fallPeak = 0
+      return
+    }
+    fallPeak = 0
+  }
+
+  let fx = 0
+  let fcnt = 0
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      if (wCell(wx, wy) === FIRE) {
+        fx += wx * CELL + 1
+        fcnt++
+      }
+    }
+  }
+  for (let wx = x0; wx <= x1; wx++) {
+    let bm = wCell(wx, y1 + 1)
+    if (window.isHot && window.isHot(bm)) {
+      fx += wx * CELL + 1
+      fcnt++
+    }
+  }
+
+  if (fcnt > 0 && p.inv <= 0) {
+    let dir = p.x + p.w * 0.5 < fx / fcnt ? -1 : 1
+    hurt(1, dir * 95, -135, mCol(FIRE))
+    return
+  }
+
+  let hs = 0
+  let hw = 0
+  let hc = 0
+  for (let wx = x0; wx <= x1; wx++) {
+    hc++
+    let m = wCell(wx, y0)
+    if (solid(m)) hs++
+    else if (m === WATER) hw++
+  }
+
+  p.buried = hs >= hc
+  let sub = hw >= hc
+
+  if (p.buried) {
+    p.air = Math.max(0, p.air - dt * 0.52)
+  } else if (sub) {
+    p.air = Math.max(0, p.air - dt * 0.16)
+  } else {
+    p.air = Math.min(1, p.air + dt * 0.7)
+    p.suffT = 0
+  }
+
+  if (p.air <= 0) {
+    p.suffT += dt
+    if (p.suffT >= 0.85) {
+      p.suffT = 0
+      hurt(1, p.vx * 0.3, -45, p.buried ? mCol(SAND) : '#b8d4e3')
+    }
+  }
+
+  if (p.y > H + 10) {
+    p.inv = 0
+    hurt(p.hp, 0, 0, '#d9cbb8')
+  }
+}
+
+hooks.keyDown.push(e => {
+  if (e.code === 'Enter' && p.dead) initChunks(sd)
+})
+
+const _upd1 = updateBase
+const _flr3 = floorOverride
+let _hLock = false
+let _kvx = 0
+
+floorOverride = dt => {
+  if (_hLock) {
+    p.vx = _kvx * Math.pow(0.18, dt)
+    p.x = prevX + p.vx * dt
+  }
+  _flr3(dt)
+}
+
+updateBase = dt => {
+  if (shk > 0) shk = Math.max(0, shk - dt * 22)
+  if (hitFl > 0) hitFl = Math.max(0, hitFl - dt)
+  if (p.inv > 0) p.inv = Math.max(0, p.inv - dt)
+  if (p.hurtT > 0) p.hurtT = Math.max(0, p.hurtT - dt)
+
+  if (p.dead) {
+    p.deadT += dt
+    p.vx *= Math.pow(0.01, dt)
+    p.vy = Math.min(260, p.vy + 460 * dt)
+    p.onGround = false
+    stepMoveX(p.vx * dt)
+    stepMoveY(p.vy * dt)
+    prevX = p.x
+    prevY = p.y
+    anim = 'hurt'
+    animT += dt
+    acc += dt
+    if (acc > STEP * 3) acc = STEP * 3
+    while (acc >= STEP) {
+      stepSim()
+      acc -= STEP
+    }
+    for (let k = pts.length - 1; k >= 0; k--) {
+      let q = pts[k]
+      q.lf -= dt
+      if (q.lf <= 0) {
+        pts.splice(k, 1)
+        continue
+      }
+      q.vy += q.g * dt
+      q.x += q.vx * dt
+      q.y += q.vy * dt
+    }
+    return
+  }
+
+  _hLock = p.hurtT > 0
+  _kvx = p.vx
+  let sv = null
+  if (_hLock) {
+    sv = [keys.ArrowLeft, keys.ArrowRight, keys.KeyA, keys.KeyD, keys.Space, keys.ArrowUp, keys.KeyW]
+    keys.ArrowLeft = keys.ArrowRight = keys.KeyA = keys.KeyD = keys.Space = keys.ArrowUp = keys.KeyW = false
+  }
+  _upd1(dt)
+  if (sv) {
+    keys.ArrowLeft = sv[0]
+    keys.ArrowRight = sv[1]
+    keys.KeyA = sv[2]
+    keys.KeyD = sv[3]
+    keys.Space = sv[4]
+    keys.ArrowUp = sv[5]
+    keys.KeyW = sv[6]
+  }
+  _hLock = false
+  checkHaz(dt)
+}
+
+function drawVitals() {
+  let pw = 8
+  let gap = 2
+  let tot = p.maxHp * pw + (p.maxHp - 1) * gap
+  let sx = W - tot - 6
+
+  for (let i = 0; i < p.maxHp; i++) {
+    let x = sx + i * (pw + gap)
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(x - 1, 5, pw + 2, 7)
+    ctx.fillStyle = i < p.hp ? '#c94d3b' : '#3a3134'
+    ctx.fillRect(x, 6, pw, 5)
+    if (i < p.hp) {
+      ctx.fillStyle = '#e07a5f'
+      ctx.fillRect(x, 6, pw, 1)
+    }
+  }
+
+  if (p.air < 0.99 && !p.dead) {
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(sx - 1, 14, tot + 2, 5)
+    ctx.fillStyle = '#2d2629'
+    ctx.fillRect(sx, 15, tot, 3)
+    ctx.fillStyle = p.buried ? '#c9a66b' : '#6ca8c9'
+    ctx.fillRect(sx, 15, Math.round(tot * p.air), 3)
+  }
+
+  if (hitFl > 0) {
+    ctx.fillStyle = 'rgba(201, 77, 59, ' + (hitFl * 0.9).toFixed(2) + ')'
+    ctx.fillRect(0, 0, W, 3)
+    ctx.fillRect(0, H - 3, W, 3)
+    ctx.fillRect(0, 0, 3, H)
+    ctx.fillRect(W - 3, 0, 3, H)
+  }
+
+  if (p.dead) {
+    let a = Math.min(0.55, p.deadT * 1.4)
+    ctx.fillStyle = 'rgba(20, 16, 18, ' + a.toFixed(2) + ')'
+    ctx.fillRect(0, 0, W, H)
+
+    let bx = (W >> 1) - 16
+    let by = (H >> 1) - 16
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(bx, by, 32, 32)
+    ctx.strokeStyle = '#63534c'
+    ctx.strokeRect(bx + 0.5, by + 0.5, 31, 31)
+
+    ctx.fillStyle = '#d9cbb8'
+    for (let y = 0; y < skull.length; y++) {
+      let row = skull[y]
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === 'x') ctx.fillRect(bx + 8 + x * 2, by + 7 + y * 2, 2, 2)
+      }
+    }
+
+    if ((Math.floor(p.deadT * 3) & 1) === 0) {
+      ctx.fillStyle = '#c94d3b'
+      ctx.fillRect(bx + 6, by + 25, 20, 2)
+    }
+  }
+}
+
+const _drw4 = drawBase
+drawBase = () => {
+  let ox = shk > 0 ? Math.round((Math.random() - 0.5) * shk) : 0
+  let oy = shk > 0 ? Math.round((Math.random() - 0.5) * shk) : 0
+  ctx.fillStyle = '#241e22'
+  ctx.fillRect(0, 0, W, H)
+  ctx.save()
+  ctx.translate(ox, oy)
+  _drw4()
+  ctx.restore()
+  drawVitals()
+}
