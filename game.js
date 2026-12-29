@@ -2653,5 +2653,401 @@ initChunks = s => {
 initChunks(sd)
 
 
+const mobs = []
+const mobSeen = new Set()
+const mobDead = new Set()
+const mobLog = []
+let kills = 0
+
+const rw9 = Array.from({ length: RW_N }, () => ({ ml: 0, kl: 0, st: [] }))
+
+const spCr0 = [
+  '..dddd..',
+  '.daaaad.',
+  'daeyyeaa',
+  'daaaaaad',
+  '.dd..dd.',
+  'd......d'
+]
+
+const spCr1 = [
+  '..dddd..',
+  '.daaaad.',
+  'daeyyeaa',
+  'daaaaaad',
+  '..d..d..',
+  '.d....d.'
+]
+
+const spWs0 = [
+  '...f...',
+  '..fof..',
+  '.foyof.',
+  'foywyof',
+  '.foyof.',
+  '..f.f..',
+  '...f...'
+]
+
+const spWs1 = [
+  '..f.f..',
+  '.foyof.',
+  'foywyof',
+  'foyyyof',
+  '.foof..',
+  '..fof..',
+  '..f....'
+]
+
+const mPal = {
+  d: '#4f3a2e',
+  a: '#8c6548',
+  e: '#e8c468',
+  y: '#fad45c',
+  f: '#d44426',
+  o: '#e86a2c',
+  w: '#fff2c2'
+}
+
+function mobHit(x, y, w, h) {
+  let x0 = Math.floor(x / CELL)
+  let x1 = Math.floor((x + w - 0.01) / CELL)
+  let y0 = Math.floor(y / CELL)
+  let y1 = Math.floor((y + h - 0.01) / CELL)
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      if (solid(wCell(wx, wy))) return 1
+    }
+  }
+  return 0
+}
+
+function mobHas(x, y, w, h, mat) {
+  let x0 = Math.floor(x / CELL)
+  let x1 = Math.floor((x + w - 0.01) / CELL)
+  let y0 = Math.floor(y / CELL)
+  let y1 = Math.floor((y + h - 0.01) / CELL)
+  for (let wy = y0; wy <= y1; wy++) {
+    for (let wx = x0; wx <= x1; wx++) {
+      if (wCell(wx, wy) === mat) return 1
+    }
+  }
+  return 0
+}
+
+function spawnChunkMob(cx) {
+  let r = rng(hInt(Math.imul(cx, 3266489917) ^ 53))
+  if (r() > 0.72) return
+  let b = bAt(cx * CHUNK + (CHUNK >> 1))
+  let cnt = cx > 4 && r() < 0.28 ? 2 : 1
+  for (let k = 0; k < cnt; k++) {
+    let lx = k === 0 ? 6 + ((r() * 10) | 0) : 18 + ((r() * 10) | 0)
+    let wx = cx * CHUNK + lx
+    let sy = topY(wx)
+    let wisp = b === 3 ? r() < 0.65 : (b === 2 ? r() < 0.55 : r() < 0.3)
+    if (!wisp && sy > WY - 1) wisp = true
+    let id = cx * 4 + k
+    if (wisp) {
+      let fy = (Math.min(sy, WY) - 10 - ((r() * 8) | 0)) * CELL
+      if (fy < 24) fy = 24
+      mobs.push({
+        id, cx, k: 1,
+        x: wx * CELL, y: fy, by: fy,
+        vx: 0, vy: 0, w: 7, h: 7,
+        d: r() < 0.5 ? -1 : 1,
+        ph: r() * 6.28,
+        burT: 0,
+        dead: mobDead.has(id)
+      })
+    } else {
+      mobs.push({
+        id, cx, k: 0,
+        x: wx * CELL, y: sy * CELL - 6, by: 0,
+        vx: 0, vy: 0, w: 8, h: 6,
+        d: r() < 0.5 ? -1 : 1,
+        ph: r() * 6.28,
+        burT: 0,
+        dead: mobDead.has(id)
+      })
+    }
+  }
+}
+
+function syncMob() {
+  for (let cx = origin; cx < origin + SLOTS; cx++) {
+    if (cx < 2 || mobSeen.has(cx)) continue
+    mobSeen.add(cx)
+    spawnChunkMob(cx)
+  }
+  if (mobs.length > 60) {
+    for (let i = mobs.length - 1; i >= 0; i--) {
+      if (Math.abs(mobs[i].cx - origin) > 22) {
+        mobSeen.delete(mobs[i].cx)
+        mobs.splice(i, 1)
+      }
+    }
+  }
+}
+
+function killMob(m, base, col) {
+  if (m.dead) return
+  m.dead = true
+  mobDead.add(m.id)
+  mobLog.push(m.id)
+  kills++
+  combo = Math.min(8, combo + 1)
+  cmbT = 4.5
+  let gain = base * combo
+  relPts += gain
+  puff(m.x + m.w * 0.5, m.y + m.h * 0.5, 12, col, 62, 32, 180)
+  addPop(m.x, m.y - 4, '+' + gain, col)
+  if (combo > 1) addPop(m.x, m.y - 11, 'x' + combo, '#d97a36')
+}
+
+function stepCr(m, dt) {
+  m.ph += dt * 10
+  if (mobHas(m.x, m.y, m.w, m.h, FIRE) || mobHas(m.x, m.y + 2, m.w, m.h, EMBER)) {
+    killMob(m, 75, '#e86a2c')
+    return
+  }
+
+  if (mobHit(m.x, m.y, m.w, m.h)) {
+    if (!mobHit(m.x, m.y - 2, m.w, m.h)) {
+      m.y -= 2
+      m.burT = 0
+    } else {
+      m.burT += dt
+      if (m.burT > 1.15) killMob(m, 60, '#c9a66b')
+      return
+    }
+  } else {
+    m.burT = Math.max(0, m.burT - dt * 2)
+  }
+
+  m.vy = Math.min(200, m.vy + 420 * dt)
+  let ny = m.y + m.vy * dt
+  if (!mobHit(m.x, ny, m.w, m.h)) {
+    m.y = ny
+  } else {
+    while (!mobHit(m.x, m.y + 1, m.w, m.h) && m.y < H) m.y += 1
+    m.vy = 0
+  }
+
+  let spd = 24
+  let nx = m.x + m.d * spd * dt
+  let aheadX = Math.floor((m.d > 0 ? nx + m.w + 1 : nx - 1) / CELL)
+  let footY = Math.floor((m.y + m.h + 2) / CELL)
+  let midY = Math.floor((m.y + 2) / CELL)
+  let drop = !solid(wCell(aheadX, footY)) && !solid(wCell(aheadX, footY + 1))
+  let bad = wCell(aheadX, midY) === WATER || wCell(aheadX, footY) === WATER || wCell(aheadX, midY) === FIRE
+
+  if (drop || bad) {
+    m.d *= -1
+  } else if (!mobHit(nx, m.y, m.w, m.h)) {
+    m.x = nx
+  } else if (!mobHit(nx, m.y - 2, m.w, m.h)) {
+    m.x = nx
+    m.y -= 2
+  } else {
+    m.d *= -1
+  }
+
+  if (Math.random() < 0.05) {
+    addPt(m.x + 4, m.y + m.h, -m.d * 10, -10, '#c9a66b', 0.2, 160, 1)
+  }
+
+  if (p.dead) return
+  let ov = p.x < m.x + m.w && p.x + p.w > m.x && p.y < m.y + m.h && p.y + p.h > m.y
+  if (!ov) return
+
+  if (dashT > 0) {
+    shk = Math.max(shk, 3)
+    killMob(m, 100, '#e8c468')
+  } else if (p.vy > 18 && p.y + p.h - 4 <= m.y + 4) {
+    p.vy = -155
+    p.onGround = false
+    fallPeak = 0
+    shk = Math.max(shk, 2.5)
+    killMob(m, 100, '#e8c468')
+  } else if (p.inv <= 0) {
+    let dir = p.x + p.w * 0.5 < m.x + m.w * 0.5 ? -1 : 1
+    hurt(1, dir * 105, -135, '#c94d3b')
+  }
+}
+
+function stepWs(m, dt) {
+  m.ph += dt * 5.5
+
+  if (mobHas(m.x, m.y, m.w, m.h, WATER)) {
+    let x0 = Math.floor(m.x / CELL)
+    let x1 = Math.floor((m.x + m.w) / CELL)
+    let y0 = Math.floor(m.y / CELL)
+    let y1 = Math.floor((m.y + m.h) / CELL)
+    for (let wy = y0; wy <= y1; wy++) {
+      for (let wx = x0; wx <= x1; wx++) {
+        if (wCell(wx, wy) === WATER) setC(wx - origin * CHUNK, wy, STEAM)
+      }
+    }
+    killMob(m, 80, '#b8d4e3')
+    return
+  }
+
+  let dx = p.x + p.w * 0.5 - (m.x + 3.5)
+  let dy = p.y + p.h * 0.5 - (m.y + 3.5)
+  let dist = Math.hypot(dx, dy)
+
+  if (!p.dead && dist < 96 && dist > 1) {
+    m.vx += ((dx / dist) * 34 - m.vx) * Math.min(1, dt * 3)
+    m.vy += ((dy / dist) * 26 - m.vy) * Math.min(1, dt * 3)
+    m.d = dx >= 0 ? 1 : -1
+  } else {
+    m.vx += (m.d * 18 - m.vx) * Math.min(1, dt * 2)
+    let ty = m.by + Math.sin(m.ph) * 9
+    m.vy = (ty - m.y) * 3
+  }
+
+  let nx = m.x + m.vx * dt
+  let ny = m.y + m.vy * dt
+  if (!mobHit(nx, m.y, m.w, m.h)) m.x = nx
+  else m.d *= -1
+  if (!mobHit(m.x, ny, m.w, m.h)) m.y = ny
+
+  let wx = Math.floor((m.x + 3) / CELL)
+  let wy = Math.floor((m.y + 6) / CELL)
+  let gx = wx - origin * CHUNK
+  let cur = wCell(wx, wy)
+  if ((cur === WOOD || cur === MOSS) && Math.random() < 0.08) {
+    setC(gx, wy, FIRE, 55 + ((Math.random() * 35) | 0))
+  } else if (cur === EMPTY && Math.random() < 0.025) {
+    setC(gx, wy, FIRE, 16 + ((Math.random() * 14) | 0))
+  }
+
+  if (Math.random() < 0.14) {
+    addPt(m.x + 3, m.y + 3, (Math.random() - 0.5) * 14, -14 - Math.random() * 12, '#e86a2c', 0.25, -18, 1)
+  }
+
+  if (p.dead) return
+  let ov = p.x < m.x + m.w && p.x + p.w > m.x && p.y < m.y + m.h && p.y + p.h > m.y
+  if (!ov) return
+
+  if (dashT > 0) {
+    shk = Math.max(shk, 3)
+    killMob(m, 120, '#fad45c')
+  } else if (p.inv <= 0) {
+    let dir = p.x + p.w * 0.5 < m.x + 3.5 ? -1 : 1
+    hurt(1, dir * 100, -130, '#e86a2c')
+  }
+}
+
+function resetMob() {
+  mobs.length = 0
+  mobSeen.clear()
+  mobDead.clear()
+  mobLog.length = 0
+  kills = 0
+}
+
+hooks.update.push(dt => {
+  if (rwOn) return
+  syncMob()
+  for (let i = 0; i < mobs.length; i++) {
+    let m = mobs[i]
+    if (m.dead) continue
+    if (Math.abs(m.x - camX - W * 0.5) > W * 0.85) continue
+    if (m.k === 0) stepCr(m, dt)
+    else stepWs(m, dt)
+  }
+})
+
+hooks.drawWorld.push(cx => {
+  for (let i = 0; i < mobs.length; i++) {
+    let m = mobs[i]
+    if (m.dead) continue
+    let sx = Math.round(m.x) - cx
+    if (sx < -12 || sx > W + 12) continue
+    let sy = Math.round(m.y)
+    let rows = m.k === 0
+      ? ((Math.floor(m.ph) & 1) === 0 ? spCr0 : spCr1)
+      : ((Math.floor(m.ph * 2) & 1) === 0 ? spWs0 : spWs1)
+    let flp = m.d < 0
+    let rw = rows[0].length - 1
+    for (let y = 0; y < rows.length; y++) {
+      let row = rows[y]
+      for (let x = 0; x < row.length; x++) {
+        let ch = row[x]
+        if (ch === '.') continue
+        ctx.fillStyle = mPal[ch]
+        ctx.fillRect(sx + (flp ? rw - x : x), sy + y, 1, 1)
+      }
+    }
+  }
+})
+
+const _push8 = pushRw
+pushRw = () => {
+  let f = rw9[rwHead]
+  f.ml = mobLog.length
+  f.kl = kills
+  f.st.length = mobs.length
+  for (let i = 0; i < mobs.length; i++) {
+    let m = mobs[i]
+    let s = f.st[i]
+    if (!s) s = f.st[i] = {}
+    s.id = m.id
+    s.x = m.x
+    s.y = m.y
+    s.vx = m.vx
+    s.vy = m.vy
+    s.d = m.d
+    s.ph = m.ph
+    s.dead = m.dead
+    s.bt = m.burT
+  }
+  _push8()
+}
+
+const _pop8 = popRw
+popRw = () => {
+  if (rwLen <= 0) return
+  _pop8()
+  let f = rw9[rwHead]
+  kills = f.kl
+  while (mobLog.length > f.ml) {
+    let id = mobLog.pop()
+    mobDead.delete(id)
+  }
+  for (let i = 0; i < f.st.length; i++) {
+    let s = f.st[i]
+    for (let j = 0; j < mobs.length; j++) {
+      if (mobs[j].id === s.id) {
+        let m = mobs[j]
+        m.x = s.x
+        m.y = s.y
+        m.vx = s.vx
+        m.vy = s.vy
+        m.d = s.d
+        m.ph = s.ph
+        m.dead = s.dead
+        m.burT = s.bt
+        break
+      }
+    }
+  }
+}
+
+const _init8 = initChunks
+initChunks = s => {
+  resetMob()
+  _init8(s)
+  syncMob()
+}
+
+initChunks(sd)
+
+
+
+
+
+
 
 
