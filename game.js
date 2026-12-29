@@ -3044,6 +3044,304 @@ initChunks = s => {
 
 initChunks(sd)
 
+const f57 = {
+  A: [14, 17, 17, 31, 17, 17, 17],
+  B: [30, 17, 17, 30, 17, 17, 30],
+  C: [14, 17, 16, 16, 16, 17, 14],
+  D: [30, 17, 17, 17, 17, 17, 30],
+  E: [31, 16, 16, 30, 16, 16, 31],
+  F: [31, 16, 16, 30, 16, 16, 16],
+  G: [14, 17, 16, 19, 17, 17, 14],
+  H: [17, 17, 17, 31, 17, 17, 17],
+  I: [14, 4, 4, 4, 4, 4, 14],
+  J: [7, 2, 2, 2, 18, 18, 12],
+  K: [17, 18, 20, 24, 20, 18, 17],
+  L: [16, 16, 16, 16, 16, 16, 31],
+  M: [17, 27, 21, 21, 17, 17, 17],
+  N: [17, 25, 21, 19, 17, 17, 17],
+  O: [14, 17, 17, 17, 17, 17, 14],
+  P: [30, 17, 17, 30, 16, 16, 16],
+  Q: [14, 17, 17, 17, 21, 18, 13],
+  R: [30, 17, 17, 30, 20, 18, 17],
+  S: [15, 16, 16, 14, 1, 1, 30],
+  T: [31, 4, 4, 4, 4, 4, 4],
+  U: [17, 17, 17, 17, 17, 17, 14],
+  V: [17, 17, 17, 17, 17, 10, 4],
+  W: [17, 17, 17, 21, 21, 27, 17],
+  X: [17, 17, 10, 4, 10, 17, 17],
+  Y: [17, 17, 10, 4, 4, 4, 4],
+  Z: [31, 1, 2, 4, 8, 16, 31],
+  '0': [14, 17, 19, 21, 25, 17, 14],
+  '1': [4, 12, 4, 4, 4, 4, 14],
+  '2': [14, 17, 1, 6, 8, 16, 31],
+  '3': [14, 17, 1, 6, 1, 17, 14],
+  '4': [2, 6, 10, 18, 31, 2, 2],
+  '5': [31, 16, 30, 1, 1, 17, 14],
+  '6': [14, 16, 30, 17, 17, 17, 14],
+  '7': [31, 1, 2, 4, 8, 8, 8],
+  '8': [14, 17, 17, 14, 17, 17, 14],
+  '9': [14, 17, 17, 15, 1, 2, 12],
+  ':': [0, 4, 4, 0, 4, 4, 0],
+  '-': [0, 0, 0, 14, 0, 0, 0],
+  '+': [0, 4, 4, 31, 4, 4, 0],
+  '/': [1, 1, 2, 4, 8, 16, 16],
+  '.': [0, 0, 0, 0, 0, 4, 4],
+  '!': [4, 4, 4, 4, 4, 0, 4],
+  '<': [0, 2, 4, 8, 4, 2, 0],
+  '>': [0, 8, 4, 2, 4, 8, 0],
+  '#': [10, 10, 31, 10, 31, 10, 10]
+}
+
+const bioNames = ['DUNES', 'MOSS RUINS', 'FLOOD CAVES', 'ASH PITS']
+const matNames = {
+  [SAND]: '1:SAND',
+  [STONE]: '2:STONE',
+  [WATER]: '3:WATER',
+  [WOOD]: '4:WOOD',
+  [FIRE]: '5:FIRE',
+  [MOSS]: '6:MOSS',
+  [ASH]: '7:ASH',
+  [EMBER]: '8:EMBER'
+}
+
+let curBio = 0
+let bioT = 2.4
+let bioTxt = 'DUNES'
+let showHelp = true
+let helpT = 9
+let deathMsg = 'FALLEN'
+
+function txtW(str, sc) {
+  let k = sc || 1
+  return Math.max(0, (String(str).length * 6 - 1) * k)
+}
+
+function drawGlyph(g, ox, oy, k) {
+  for (let r = 0; r < 7; r++) {
+    let bits = g[r]
+    for (let c = 0; c < 5; c++) {
+      if (bits & (16 >> c)) ctx.fillRect(ox + c * k, oy + r * k, k, k)
+    }
+  }
+}
+
+function drawTxt(str, x, y, col, sc, shd, al) {
+  let s = String(str).toUpperCase()
+  let k = sc || 1
+  let w = txtW(s, k)
+  let ox = al === 'c' ? Math.round(x - w * 0.5) : (al === 'r' ? Math.round(x - w) : Math.round(x))
+  let oy = Math.round(y)
+
+  if (shd) {
+    ctx.fillStyle = shd
+    let sx = ox
+    for (let i = 0; i < s.length; i++) {
+      let g = f57[s[i]]
+      if (g) drawGlyph(g, sx + 1, oy + 1, k)
+      sx += 6 * k
+    }
+  }
+
+  ctx.fillStyle = col
+  for (let i = 0; i < s.length; i++) {
+    let g = f57[s[i]]
+    if (g) drawGlyph(g, ox, oy, k)
+    ox += 6 * k
+  }
+}
+
+const _hurt9 = hurt
+hurt = (dmg, kx, ky, col) => {
+  let alive = !p.dead
+  _hurt9(dmg, kx, ky, col)
+  if (alive && p.dead) {
+    if (p.y > H + 8) deathMsg = 'LOST BELOW'
+    else if (fallPeak > 240) deathMsg = 'HARD FALL'
+    else if (p.buried && p.air <= 0) deathMsg = 'BURIED ALIVE'
+    else if (p.air <= 0) deathMsg = 'DROWNED'
+    else if (col === '#c94d3b') deathMsg = 'CRAWLER BITE'
+    else deathMsg = 'SCORCHED'
+  }
+}
+
+hooks.keyDown.push(e => {
+  if (e.code === 'KeyH') {
+    showHelp = !showHelp
+    helpT = showHelp ? 999 : 0
+  }
+})
+
+hooks.update.push(dt => {
+  if (bioT > 0) bioT = Math.max(0, bioT - dt)
+  if (helpT > 0 && helpT < 100) {
+    helpT -= dt
+    if (helpT <= 0) showHelp = false
+  }
+  if (!rwOn && !p.dead) {
+    let b = bAt(Math.floor((p.x + 4) / CELL))
+    if (b !== curBio) {
+      curBio = b
+      bioTxt = bioNames[b]
+      bioT = 2.6
+    }
+  }
+})
+
+hooks.drawHud[1] = cx => {
+  for (let i = 0; i < pops.length; i++) {
+    let q = pops[i]
+    let sx = Math.round(q.x) - cx
+    let sy = Math.round(q.y)
+    ctx.globalAlpha = Math.max(0, Math.min(1, q.lf / q.max))
+    drawMini(q.txt, sx, sy, q.col, '#1b1619')
+  }
+  ctx.globalAlpha = 1
+}
+
+function drawToast() {
+  if (bioT <= 0 || p.dead) return
+  let a = bioT > 2.2 ? (2.6 - bioT) / 0.4 : Math.min(1, bioT / 0.6)
+  let tw = txtW(bioTxt, 1)
+  let bw = tw + 14
+  let bx = (W >> 1) - (bw >> 1)
+  let by = 28 - Math.round((1 - a) * 4)
+  ctx.globalAlpha = Math.max(0, Math.min(1, a))
+  ctx.fillStyle = 'rgba(22, 18, 21, 0.78)'
+  ctx.fillRect(bx, by, bw, 13)
+  ctx.strokeStyle = '#63534c'
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 12)
+  drawTxt(bioTxt, W >> 1, by + 3, '#e8dcc8', 1, '#141012', 'c')
+  ctx.globalAlpha = 1
+}
+
+function drawHelp() {
+  if (!showHelp || p.dead) return
+  ctx.fillStyle = 'rgba(20, 16, 18, 0.65)'
+  ctx.fillRect(0, H - 11, W, 11)
+  drawTxt('AD:MOVE  SPC:JUMP  E:DASH  R:REWIND  1-8:PAINT  H:HIDE', W >> 1, H - 9, '#b5a798', 1, '#141012', 'c')
+}
+
+function drawGameOver() {
+  let a = Math.min(0.62, p.deadT * 1.4)
+  ctx.fillStyle = 'rgba(18, 14, 16, ' + a.toFixed(2) + ')'
+  ctx.fillRect(0, 0, W, H)
+
+  let bw = 216
+  let bh = 98
+  let bx = (W - bw) >> 1
+  let by = (H - bh) >> 1
+
+  ctx.fillStyle = '#1b1619'
+  ctx.fillRect(bx, by, bw, bh)
+  ctx.strokeStyle = '#736157'
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+  ctx.strokeStyle = '#33292d'
+  ctx.strokeRect(bx + 2.5, by + 2.5, bw - 5, bh - 5)
+
+  drawTxt('RUN ENDED', W >> 1, by + 8, '#e8dcc8', 2, '#100c0e', 'c')
+  drawTxt(deathMsg, W >> 1, by + 26, '#c94d3b', 1, '#100c0e', 'c')
+
+  ctx.fillStyle = '#3a3134'
+  ctx.fillRect(bx + 12, by + 36, bw - 24, 1)
+
+  let tot = distPts + relPts
+  let dm = Math.floor((bestX - 48) / 16) + 'M'
+  drawTxt('SCORE', bx + 16, by + 42, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(tot, bx + bw - 16, by + 42, '#e8c468', 1, '#100c0e', 'r')
+
+  drawTxt('DISTANCE', bx + 16, by + 53, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(dm, bx + bw - 16, by + 53, '#e8dcc8', 1, '#100c0e', 'r')
+
+  drawTxt('RELICS / KILLS', bx + 16, by + 64, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(colRel.size + ' / ' + kills, bx + bw - 16, by + 64, '#e8dcc8', 1, '#100c0e', 'r')
+
+  if ((Math.floor(p.deadT * 3) & 1) === 0) {
+    drawTxt('ENTER:RETRY  N:SEED  R:REWIND', W >> 1, by + 82, '#a8dced', 1, '#100c0e', 'c')
+  }
+}
+
+drawVitals = () => {
+  let pw = 8
+  let gap = 2
+  let hpW = p.maxHp * pw + (p.maxHp - 1) * gap
+  let sx = W - hpW - 6
+
+  for (let i = 0; i < p.maxHp; i++) {
+    let x = sx + i * (pw + gap)
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(x - 1, 5, pw + 2, 7)
+    ctx.fillStyle = i < p.hp ? '#c94d3b' : '#3a3134'
+    ctx.fillRect(x, 6, pw, 5)
+    if (i < p.hp) {
+      ctx.fillStyle = '#e07a5f'
+      ctx.fillRect(x, 6, pw, 1)
+    }
+  }
+
+  if (p.air < 0.99 && !p.dead) {
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(sx - 1, 14, hpW + 2, 5)
+    ctx.fillStyle = '#2d2629'
+    ctx.fillRect(sx, 15, hpW, 3)
+    ctx.fillStyle = p.buried ? '#c9a66b' : '#6ca8c9'
+    ctx.fillRect(sx, 15, Math.round(hpW * p.air), 3)
+  }
+
+  let dx = 58
+  let dy = 16
+  let dw = 20
+  ctx.fillStyle = '#1b1619'
+  ctx.fillRect(dx - 1, dy - 1, dw + 2, 5)
+  ctx.fillStyle = '#2d2629'
+  ctx.fillRect(dx, dy, dw, 3)
+  ctx.fillStyle = dashCd <= 0 ? '#e8c468' : '#7a6340'
+  ctx.fillRect(dx, dy, Math.round(dw * (1 - dashCd / 0.85)), 3)
+
+  let mTag = (matNames[ms.mat] || '') + ' R' + ms.rad
+  drawTxt(mTag, 6, 23, '#b5a798', 1, '#141012', 'l')
+
+  let scStr = String(distPts + relPts)
+  drawTxt(scStr, W >> 1, 5, '#e8dcc8', 1, '#141012', 'c')
+
+  let dmStr = Math.floor((bestX - 48) / 16) + 'M'
+  drawTxt(dmStr, W >> 1, 14, '#9e9286', 1, '#141012', 'c')
+
+  if (combo > 1 && cmbT > 0) {
+    let cx2 = (W >> 1) + (txtW(scStr, 1) >> 1) + 6
+    drawTxt('X' + combo, cx2, 5, '#e8c468', 1, '#141012', 'l')
+    ctx.fillStyle = '#1b1619'
+    ctx.fillRect(cx2 - 1, 14, 18, 3)
+    ctx.fillStyle = '#d97a36'
+    ctx.fillRect(cx2, 15, Math.round(16 * (cmbT / 4.5)), 1)
+  }
+
+  if (!rwOn && !p.dead) {
+    drawTxt('R:' + colRel.size + ' K:' + kills, W - 6, 23, '#b5a798', 1, '#141012', 'r')
+  }
+
+  drawToast()
+  drawHelp()
+
+  if (hitFl > 0) {
+    ctx.fillStyle = 'rgba(201, 77, 59, ' + (hitFl * 0.9).toFixed(2) + ')'
+    ctx.fillRect(0, 0, W, 3)
+    ctx.fillRect(0, H - 3, W, 3)
+    ctx.fillRect(0, 0, 3, H)
+    ctx.fillRect(W - 3, 0, 3, H)
+  }
+
+  if (p.dead) drawGameOver()
+}
+
+const _init9 = initChunks
+initChunks = s => {
+  curBio = 0
+  bioTxt = bioNames[0]
+  bioT = 2.4
+  deathMsg = 'FALLEN'
+  _init9(s)
+}
+
 
 
 
