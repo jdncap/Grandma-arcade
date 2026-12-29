@@ -3343,6 +3343,317 @@ initChunks = s => {
 }
 
 
+const AC = window.AudioContext || window.webkitAudioContext
+let ac = null
+let mGain = null
+let nBuf = null
+let rwOsc = null
+let rwSub = null
+let rwGain = null
+let muted = false
+
+let sWasG = true
+let sWasW = false
+let sOldVy = 0
+let sStepT = 0
+let sRelN = 0
+let sBio = 0
+let digCd = 0
+let stmCd = 0
+let crkT = 0
+let rwWas = false
+
+function bootSfx() {
+  if (ac) {
+    if (ac.state === 'suspended') ac.resume()
+    return
+  }
+  if (!AC) return
+  ac = new AC()
+  mGain = ac.createGain()
+  mGain.gain.value = muted ? 0 : 0.34
+  mGain.connect(ac.destination)
+
+  let len = ac.sampleRate
+  nBuf = ac.createBuffer(1, len, ac.sampleRate)
+  let d = nBuf.getChannelData(0)
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1
+
+  rwGain = ac.createGain()
+  rwGain.gain.value = 0.0001
+  let flt = ac.createBiquadFilter()
+  flt.type = 'bandpass'
+  flt.frequency.value = 520
+  flt.Q.value = 2.2
+  rwOsc = ac.createOscillator()
+  rwOsc.type = 'sawtooth'
+  rwOsc.frequency.value = 180
+  rwSub = ac.createOscillator()
+  rwSub.type = 'triangle'
+  rwSub.frequency.value = 360
+  rwOsc.connect(flt)
+  rwSub.connect(flt)
+  flt.connect(rwGain)
+  rwGain.connect(mGain)
+  rwOsc.start()
+  rwSub.start()
+}
+
+window.addEventListener('keydown', bootSfx)
+cvs.addEventListener('mousedown', bootSfx)
+
+function sfxReady() {
+  return !muted && ac && ac.state === 'running'
+}
+
+function tone(f0, f1, dur, tp, vol, del) {
+  if (!sfxReady()) return
+  let t = ac.currentTime + (del || 0)
+  let o = ac.createOscillator()
+  let g = ac.createGain()
+  o.type = tp || 'square'
+  o.frequency.setValueAtTime(Math.max(20, f0), t)
+  if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur)
+  g.gain.setValueAtTime(Math.max(0.001, vol || 0.15), t)
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur)
+  o.connect(g)
+  g.connect(mGain)
+  o.start(t)
+  o.stop(t + dur + 0.01)
+}
+
+function nz(dur, freq, q, vol, ft, del) {
+  if (!sfxReady() || !nBuf) return
+  let t = ac.currentTime + (del || 0)
+  let src = ac.createBufferSource()
+  src.buffer = nBuf
+  let flt = ac.createBiquadFilter()
+  flt.type = ft || 'bandpass'
+  flt.frequency.setValueAtTime(freq || 900, t)
+  flt.Q.value = q || 1.2
+  let g = ac.createGain()
+  g.gain.setValueAtTime(Math.max(0.001, vol || 0.12), t)
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur)
+  src.connect(flt)
+  flt.connect(g)
+  g.connect(mGain)
+  src.start(t, Math.random() * 0.65, dur + 0.02)
+}
+
+function sfxUi(hi) {
+  tone(hi ? 520 : 340, hi ? 680 : 280, 0.055, 'square', 0.09)
+}
+window.sfxUi = sfxUi
+
+function sfxJump(wet) {
+  if (wet) {
+    tone(190, 420, 0.13, 'triangle', 0.14)
+    nz(0.11, 750, 1.5, 0.09, 'bandpass')
+  } else {
+    tone(210, 490, 0.11, 'square', 0.11)
+  }
+}
+
+function sfxLand(vy) {
+  let k = Math.min(1, (vy - 60) / 170)
+  nz(0.08 + k * 0.05, 180 + k * 140, 0.9, 0.09 + k * 0.12, 'lowpass')
+  tone(110, 52, 0.07, 'triangle', 0.1 + k * 0.08)
+}
+
+function sfxStep(m) {
+  if (m === WOOD) {
+    tone(145 + Math.random() * 25, 88, 0.04, 'triangle', 0.08)
+    nz(0.03, 520, 2.0, 0.04, 'bandpass')
+  } else if (m === STONE || m === EMBER) {
+    nz(0.025, 1900 + Math.random() * 400, 2.5, 0.055, 'highpass')
+    tone(260, 140, 0.025, 'square', 0.035)
+  } else {
+    nz(0.045, 950 + Math.random() * 300, 1.1, 0.055, 'bandpass')
+  }
+}
+
+function sfxSplash() {
+  nz(0.18, 620, 0.8, 0.16, 'bandpass')
+  tone(260, 140, 0.12, 'sine', 0.08)
+}
+
+function sfxRelic(cmb) {
+  let base = 520 * Math.pow(1.06, Math.min(8, cmb))
+  tone(base, base * 1.02, 0.07, 'square', 0.12, 0)
+  tone(base * 1.25, base * 1.28, 0.09, 'square', 0.12, 0.055)
+  if (cmb >= 3) tone(base * 1.5, base * 1.54, 0.12, 'triangle', 0.14, 0.11)
+}
+
+function sfxKill() {
+  tone(320, 620, 0.08, 'square', 0.13)
+  nz(0.09, 1200, 1.4, 0.1, 'bandpass', 0.02)
+}
+
+function sfxHurt(dead) {
+  if (dead) {
+    nz(0.32, 320, 0.7, 0.22, 'lowpass')
+    tone(220, 65, 0.28, 'sawtooth', 0.18, 0)
+    tone(150, 48, 0.34, 'square', 0.14, 0.14)
+  } else {
+    nz(0.14, 480, 0.9, 0.18, 'bandpass')
+    tone(240, 95, 0.15, 'sawtooth', 0.16)
+  }
+}
+
+function sfxDash() {
+  nz(0.16, 860, 0.7, 0.16, 'bandpass')
+  tone(280, 120, 0.12, 'sawtooth', 0.11)
+}
+
+function sfxBio() {
+  tone(330, 330, 0.12, 'triangle', 0.08, 0)
+  tone(440, 440, 0.18, 'triangle', 0.08, 0.1)
+}
+
+function toggleMute() {
+  muted = !muted
+  if (mGain && ac) mGain.gain.setTargetAtTime(muted ? 0 : 0.34, ac.currentTime, 0.02)
+  if (!muted) sfxUi(1)
+}
+
+const _q2 = quench
+quench = (fx, fy, wx, wy) => {
+  _q2(fx, fy, wx, wy)
+  if (stmCd <= 0) {
+    stmCd = 0.09
+    nz(0.12, 2600, 0.9, 0.08, 'highpass')
+  }
+}
+
+const _dig4 = window.onDig
+window.onDig = (x, y, d, m) => {
+  if (_dig4) _dig4(x, y, d, m)
+  if (digCd <= 0) {
+    digCd = 0.06
+    nz(0.04, 1350, 1.4, 0.05, 'bandpass')
+  }
+}
+
+const _dash8 = startDash
+startDash = () => {
+  let old = dashT
+  _dash8()
+  if (dashT > old) sfxDash()
+}
+
+const _kill9 = killMob
+killMob = (m, base, col) => {
+  let was = m.dead
+  _kill9(m, base, col)
+  if (!was && m.dead) sfxKill()
+}
+
+const _hurt10 = hurt
+hurt = (dmg, kx, ky, col) => {
+  let hp0 = p.hp
+  let d0 = p.dead
+  _hurt10(dmg, kx, ky, col)
+  if (!d0 && p.hp < hp0) sfxHurt(p.dead)
+}
+
+hooks.keyDown.push(e => {
+  if (e.code === 'KeyM' && !e.repeat) toggleMute()
+  if (e.code.startsWith('Digit') && !e.repeat) sfxUi(0)
+})
+
+function updRwSfx(dt) {
+  if (digCd > 0) digCd = Math.max(0, digCd - dt)
+  if (stmCd > 0) stmCd = Math.max(0, stmCd - dt)
+
+  if (!ac || !rwGain) return
+  let t = ac.currentTime
+  let active = rwOn && rwLen > 0 && sfxReady()
+  if (active) {
+    if (!rwWas) tone(360, 210, 0.08, 'triangle', 0.1)
+    let pct = rwLen / RW_N
+    let wob = Math.sin(performance.now() * 0.028) * 28
+    rwOsc.frequency.setTargetAtTime(160 + (1 - pct) * 140 + wob, t, 0.03)
+    rwSub.frequency.setTargetAtTime(310 + (1 - pct) * 210 - wob * 0.7, t, 0.03)
+    rwGain.gain.setTargetAtTime(0.11, t, 0.04)
+  } else {
+    if (rwWas && sfxReady()) tone(220, 380, 0.07, 'triangle', 0.09)
+    rwGain.gain.setTargetAtTime(0.0001, t, 0.04)
+  }
+  rwWas = active
+}
+
+hooks.update.push(dt => {
+  if (rwOn || p.dead) return
+  let wet = wetCnt(p.x, p.y) >= 6
+
+  if (wet !== sWasW) sfxSplash()
+  if (sWasG && !p.onGround && p.vy < -100) sfxJump(false)
+  else if (wet && sOldVy > -90 && p.vy < -130) sfxJump(true)
+  if (!sWasG && p.onGround && sOldVy > 85) sfxLand(sOldVy)
+
+  if (p.onGround && Math.abs(p.vx) > 22) {
+    sStepT += dt
+    if (sStepT > 0.18) {
+      sStepT = 0
+      sfxStep(footMat())
+    }
+  } else {
+    sStepT = 0.11
+  }
+
+  if (colRel.size > sRelN) sfxRelic(combo)
+  sRelN = colRel.size
+
+  if (curBio !== sBio) {
+    sBio = curBio
+    sfxBio()
+  }
+
+  crkT += dt
+  if (crkT > 0.24) {
+    crkT = 0
+    let px = Math.floor((p.x + 4) / CELL)
+    let py = Math.floor((p.y + 6) / CELL)
+    let found = 0
+    for (let dy = -6; dy <= 6 && !found; dy += 2) {
+      for (let dx = -8; dx <= 8; dx += 2) {
+        if (wCell(px + dx, py + dy) === FIRE) {
+          found = 1
+          break
+        }
+      }
+    }
+    if (found && Math.random() < 0.45) nz(0.035, 2200 + Math.random() * 1400, 2.2, 0.045, 'bandpass')
+  }
+
+  sWasG = p.onGround
+  sWasW = wet
+  sOldVy = p.vy
+})
+
+const _upd10 = updateBase
+updateBase = dt => {
+  _upd10(dt)
+  updRwSfx(dt)
+}
+
+const _init10 = initChunks
+initChunks = s => {
+  _init10(s)
+  sWasG = true
+  sWasW = false
+  sOldVy = 0
+  sRelN = 0
+  sBio = 0
+}
+
+const _vit10 = drawVitals
+drawVitals = () => {
+  _vit10()
+  if (muted) drawTxt('M:OFF', W - 6, 32, '#9e9286', 1, '#141012', 'r')
+}
+
+
 
 
 
