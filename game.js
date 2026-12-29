@@ -3654,6 +3654,409 @@ drawVitals = () => {
 }
 
 
+const SAVE_KEY = 'sandback_rec_v1'
+let gState = 'title'
+let uiT = 0
+let tSel = 0
+let pSel = 0
+let newBest = false
+
+let rec = { sc: 0, dm: 0, rel: 0, kl: 0, sd: sd }
+
+function loadRec() {
+  try {
+    let raw = localStorage.getItem(SAVE_KEY)
+    if (!raw) return
+    let d = JSON.parse(raw)
+    if (d && typeof d.sc === 'number') {
+      rec.sc = d.sc | 0
+      rec.dm = d.dm | 0
+      rec.rel = d.rel | 0
+      rec.kl = d.kl | 0
+      if (typeof d.sd === 'number') {
+        rec.sd = d.sd | 0
+        sd = rec.sd
+      }
+    }
+  } catch (err) {}
+}
+
+function saveRec() {
+  try {
+    rec.sd = sd
+    localStorage.setItem(SAVE_KEY, JSON.stringify(rec))
+  } catch (err) {}
+}
+
+function checkRec() {
+  let sc = distPts + relPts
+  let dm = Math.floor((bestX - 48) / 16)
+  let hitB = false
+  if (sc > rec.sc) {
+    rec.sc = sc
+    hitB = true
+  }
+  if (dm > rec.dm) {
+    rec.dm = dm
+    hitB = true
+  }
+  if (colRel.size > rec.rel) rec.rel = colRel.size
+  if (kills > rec.kl) rec.kl = kills
+  if (hitB) {
+    newBest = true
+    saveRec()
+  }
+}
+
+loadRec()
+
+function clrKeys() {
+  for (let k in keys) keys[k] = false
+  ms.down = false
+}
+
+function startRun(seedVal) {
+  clrKeys()
+  newBest = false
+  gState = 'play'
+  initChunks(seedVal)
+  saveRec()
+  sfxUi(1)
+}
+
+function goTitle() {
+  checkRec()
+  clrKeys()
+  gState = 'title'
+  tSel = 0
+  initChunks(sd)
+  sfxUi(0)
+}
+
+function rollSeed(val) {
+  sd = val !== undefined ? ((val % 999999) + 999999) % 999999 : ((Math.random() * 999999) | 0)
+  initChunks(sd)
+  saveRec()
+  sfxUi(0)
+}
+
+function titleItems() {
+  return [
+    'START RUN',
+    'SEED #' + String(sd).padStart(6, '0'),
+    'SOUND: ' + (muted ? 'OFF' : 'ON')
+  ]
+}
+
+function pauseItems() {
+  return [
+    'RESUME',
+    'RESTART SEED',
+    'NEW SEED',
+    'SOUND: ' + (muted ? 'OFF' : 'ON'),
+    'TITLE'
+  ]
+}
+
+function runTitleOpt(idx) {
+  if (idx === 0) startRun(sd)
+  else if (idx === 1) rollSeed()
+  else if (idx === 2) toggleMute()
+}
+
+function runPauseOpt(idx) {
+  if (idx === 0) {
+    clrKeys()
+    gState = 'play'
+    sfxUi(1)
+  } else if (idx === 1) {
+    startRun(sd)
+  } else if (idx === 2) {
+    startRun((Math.random() * 999999) | 0)
+  } else if (idx === 3) {
+    toggleMute()
+  } else if (idx === 4) {
+    goTitle()
+  }
+}
+
+const playKd = hooks.keyDown.splice(0)
+
+hooks.keyDown.push(e => {
+  if (e.code === 'KeyM' && !e.repeat) {
+    toggleMute()
+    return
+  }
+
+  if (gState === 'title') {
+    let n = 3
+    if ((e.code === 'ArrowUp' || e.code === 'KeyW') && !e.repeat) {
+      tSel = (tSel - 1 + n) % n
+      sfxUi(0)
+    } else if ((e.code === 'ArrowDown' || e.code === 'KeyS') && !e.repeat) {
+      tSel = (tSel + 1) % n
+      sfxUi(0)
+    } else if (tSel === 1 && (e.code === 'ArrowLeft' || e.code === 'KeyA')) {
+      rollSeed(sd - 1)
+    } else if (tSel === 1 && (e.code === 'ArrowRight' || e.code === 'KeyD')) {
+      rollSeed(sd + 1)
+    } else if (e.code === 'KeyN' && !e.repeat) {
+      rollSeed()
+    } else if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) {
+      runTitleOpt(tSel)
+    }
+    return
+  }
+
+  if (gState === 'pause') {
+    let n = 5
+    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+      clrKeys()
+      gState = 'play'
+      sfxUi(1)
+    } else if ((e.code === 'ArrowUp' || e.code === 'KeyW') && !e.repeat) {
+      pSel = (pSel - 1 + n) % n
+      sfxUi(0)
+    } else if ((e.code === 'ArrowDown' || e.code === 'KeyS') && !e.repeat) {
+      pSel = (pSel + 1) % n
+      sfxUi(0)
+    } else if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) {
+      runPauseOpt(pSel)
+    }
+    return
+  }
+
+  if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+    if (p.dead) {
+      goTitle()
+    } else {
+      checkRec()
+      clrKeys()
+      gState = 'pause'
+      pSel = 0
+      sfxUi(0)
+    }
+    return
+  }
+
+  for (let i = 0; i < playKd.length; i++) {
+    if (e.code === 'KeyM') continue
+    playKd[i](e)
+  }
+})
+
+cvs.addEventListener('mousedown', e => {
+  if (e.button !== 0) return
+  setMs(e)
+  if (gState === 'title') {
+    let items = titleItems()
+    for (let i = 0; i < items.length; i++) {
+      let y0 = 92 + i * 16
+      if (ms.sx >= 88 && ms.sx <= 232 && ms.sy >= y0 && ms.sy <= y0 + 13) {
+        tSel = i
+        runTitleOpt(i)
+        break
+      }
+    }
+  } else if (gState === 'pause') {
+    let items = pauseItems()
+    for (let i = 0; i < items.length; i++) {
+      let y0 = 62 + i * 15
+      if (ms.sx >= 96 && ms.sx <= 224 && ms.sy >= y0 && ms.sy <= y0 + 12) {
+        pSel = i
+        runPauseOpt(i)
+        break
+      }
+    }
+  }
+})
+
+const _paint11 = paintBrush
+paintBrush = () => {
+  if (gState === 'play' && !p.dead) _paint11()
+}
+
+const _hurt11 = hurt
+hurt = (dmg, kx, ky, col) => {
+  let d0 = p.dead
+  _hurt11(dmg, kx, ky, col)
+  if (!d0 && p.dead) checkRec()
+}
+
+const _upd11 = updateBase
+updateBase = dt => {
+  uiT += dt
+
+  if (gState === 'title') {
+    camX += 14 * dt
+    let cc = Math.floor(camX / CELL)
+    while (cc > origin * CHUNK + GW - VW - 24) shiftR()
+
+    for (let k = 0; k < motes.length; k++) {
+      let m = motes[k]
+      m.ph += dt * 1.6
+      m.x += m.vx * dt
+      m.y += Math.sin(m.ph) * 4 * dt
+      if (m.x < 0) {
+        m.x += W
+        m.y = Math.random() * (H * 0.7)
+      }
+    }
+
+    acc += dt
+    if (acc > STEP * 3) acc = STEP * 3
+    while (acc >= STEP) {
+      stepSim()
+      acc -= STEP
+    }
+    updRwSfx(dt)
+    return
+  }
+
+  if (gState === 'pause') {
+    rwOn = false
+    updRwSfx(dt)
+    return
+  }
+
+  _upd11(dt)
+  if (!p.dead && (distPts + relPts > rec.sc)) newBest = true
+}
+
+function drawTitle() {
+  let cx = Math.floor(camX)
+  hooks.drawWorld[0](cx)
+  drawGrid(cx)
+
+  for (let k = 0; k < motes.length; k++) {
+    let m = motes[k]
+    ctx.fillStyle = 'rgba(217, 203, 184, 0.22)'
+    ctx.fillRect(Math.round(m.x), Math.round(m.y), 1, 1)
+  }
+
+  ctx.fillStyle = 'rgba(18, 14, 16, 0.56)'
+  ctx.fillRect(0, 0, W, H)
+
+  let bob = Math.round(Math.sin(uiT * 2.4) * 2)
+  drawTxt('SANDBACK', W >> 1, 20 + bob, '#c94d3b', 3, '#100c0e', 'c')
+  drawTxt('SANDBACK', W >> 1, 18 + bob, '#e8c468', 3, null, 'c')
+  drawTxt('SAND + REWIND RUNNER', W >> 1, 45, '#b5a798', 1, '#100c0e', 'c')
+
+  if (rec.sc > 0) {
+    let bTxt = 'BEST ' + rec.sc + '  ' + rec.dm + 'M'
+    drawTxt(bTxt, W >> 1, 61, '#a8dced', 1, '#100c0e', 'c')
+  } else {
+    drawTxt('HOLD R ANYTIME TO REWIND', W >> 1, 61, '#a8dced', 1, '#100c0e', 'c')
+  }
+
+  ctx.fillStyle = '#3a3134'
+  ctx.fillRect(88, 76, 144, 1)
+
+  let items = titleItems()
+  for (let i = 0; i < items.length; i++) {
+    let on = i === tSel
+    let y = 92 + i * 16
+    ctx.fillStyle = on ? 'rgba(46, 37, 40, 0.92)' : 'rgba(24, 19, 22, 0.72)'
+    ctx.fillRect(88, y, 144, 13)
+    ctx.strokeStyle = on ? '#e8c468' : '#4a3d39'
+    ctx.strokeRect(88.5, y + 0.5, 143, 12)
+    let lbl = on ? '> ' + items[i] + ' <' : items[i]
+    drawTxt(lbl, W >> 1, y + 3, on ? '#fff2c2' : '#c9bdb0', 1, '#100c0e', 'c')
+  }
+
+  drawTxt('W/S:MOVE  ENTER:GO  L/R:SEED', W >> 1, H - 12, '#8c7e74', 1, '#100c0e', 'c')
+}
+
+function drawPause() {
+  ctx.fillStyle = 'rgba(16, 12, 15, 0.62)'
+  ctx.fillRect(0, 0, W, H)
+
+  let bw = 152
+  let bh = 114
+  let bx = (W - bw) >> 1
+  let by = 34
+
+  ctx.fillStyle = '#1b1619'
+  ctx.fillRect(bx, by, bw, bh)
+  ctx.strokeStyle = '#736157'
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+  ctx.strokeStyle = '#33292d'
+  ctx.strokeRect(bx + 2.5, by + 2.5, bw - 5, bh - 5)
+
+  drawTxt('PAUSED', W >> 1, by + 9, '#e8dcc8', 2, '#100c0e', 'c')
+
+  let items = pauseItems()
+  for (let i = 0; i < items.length; i++) {
+    let on = i === pSel
+    let y = 62 + i * 15
+    if (on) {
+      ctx.fillStyle = '#2d2427'
+      ctx.fillRect(bx + 12, y - 2, bw - 24, 11)
+      ctx.strokeStyle = '#e8c468'
+      ctx.strokeRect(bx + 12.5, y - 1.5, bw - 25, 10)
+    }
+    let lbl = on ? '> ' + items[i] : items[i]
+    drawTxt(lbl, W >> 1, y, on ? '#fff2c2' : '#b5a798', 1, '#100c0e', 'c')
+  }
+}
+
+drawGameOver = () => {
+  let a = Math.min(0.66, p.deadT * 1.4)
+  ctx.fillStyle = 'rgba(18, 14, 16, ' + a.toFixed(2) + ')'
+  ctx.fillRect(0, 0, W, H)
+
+  let bw = 224
+  let bh = 112
+  let bx = (W - bw) >> 1
+  let by = (H - bh) >> 1
+
+  ctx.fillStyle = '#1b1619'
+  ctx.fillRect(bx, by, bw, bh)
+  ctx.strokeStyle = '#736157'
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+  ctx.strokeStyle = '#33292d'
+  ctx.strokeRect(bx + 2.5, by + 2.5, bw - 5, bh - 5)
+
+  drawTxt('RUN ENDED', W >> 1, by + 8, '#e8dcc8', 2, '#100c0e', 'c')
+  if (newBest && (Math.floor(p.deadT * 4) & 1) === 0) {
+    drawTxt('NEW BEST!', W >> 1, by + 25, '#e8c468', 1, '#100c0e', 'c')
+  } else {
+    drawTxt(deathMsg, W >> 1, by + 25, '#c94d3b', 1, '#100c0e', 'c')
+  }
+
+  ctx.fillStyle = '#3a3134'
+  ctx.fillRect(bx + 12, by + 35, bw - 24, 1)
+
+  let tot = distPts + relPts
+  let dm = Math.floor((bestX - 48) / 16) + 'M'
+  drawTxt('SCORE', bx + 16, by + 41, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(tot, bx + bw - 16, by + 41, '#e8c468', 1, '#100c0e', 'r')
+
+  drawTxt('BEST', bx + 16, by + 52, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(Math.max(tot, rec.sc), bx + bw - 16, by + 52, '#a8dced', 1, '#100c0e', 'r')
+
+  drawTxt('DISTANCE', bx + 16, by + 63, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(dm, bx + bw - 16, by + 63, '#e8dcc8', 1, '#100c0e', 'r')
+
+  drawTxt('RELICS / KILLS', bx + 16, by + 74, '#9e9286', 1, '#100c0e', 'l')
+  drawTxt(colRel.size + ' / ' + kills, bx + bw - 16, by + 74, '#e8dcc8', 1, '#100c0e', 'r')
+
+  if ((Math.floor(p.deadT * 3) & 1) === 0) {
+    drawTxt('ENTER:RETRY  R:REWIND  ESC:TITLE', W >> 1, by + 94, '#a8dced', 1, '#100c0e', 'c')
+  }
+}
+
+const _drw11 = drawBase
+drawBase = () => {
+  if (gState === 'title') {
+    drawTitle()
+    return
+  }
+  _drw11()
+  if (gState === 'pause') drawPause()
+}
+
+initChunks(sd)
 
 
 
